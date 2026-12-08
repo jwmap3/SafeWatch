@@ -58,7 +58,6 @@ object TvLook {
      * circle every minute or so. Drawn by hand, so it stays light on the phone's work.
      */
     class Backdrop(context: Context, private val theme: Theme, moving: Boolean) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val wash = Paint()
         private var phase = 0f
         private val drift: ValueAnimator? = if (!moving || theme.lights.isEmpty()) null else ValueAnimator.ofFloat(0f, (Math.PI * 2).toFloat()).apply {
@@ -68,8 +67,20 @@ object TvLook {
             addUpdateListener { phase = it.animatedValue as Float; invalidate() }
         }
 
+        /** One soft light per colour, made once and moved about by the canvas rather than made again each frame. */
+        private var glows: List<Paint> = emptyList()
+        private var radius = 0f
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             wash.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), theme.top, theme.bottom, Shader.TileMode.CLAMP)
+            radius = maxOf(w, h) * 0.42f
+            val strength = if (theme.light) 150 else 70
+            glows = theme.lights.map { colour ->
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(0f, 0f, radius.coerceAtLeast(1f),
+                        Color.argb(strength, Color.red(colour), Color.green(colour), Color.blue(colour)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+            }
         }
 
         override fun onAttachedToWindow() {
@@ -86,16 +97,15 @@ object TvLook {
             val w = width.toFloat()
             val h = height.toFloat()
             canvas.drawRect(0f, 0f, w, h, wash)
-            val radius = maxOf(w, h) * 0.42f
-            theme.lights.forEachIndexed { i, colour ->
+            glows.forEachIndexed { i, glow ->
                 // Each light wanders on its own slow loop.
                 val a = phase + i * 2.1f
                 val x = w * (0.5f + 0.32f * cos(a + i))
                 val y = h * (0.45f + 0.25f * sin(a * (1 + i * 0.3f)))
-                val strength = if (theme.light) 150 else 70
-                paint.shader = RadialGradient(x, y, radius, Color.argb(strength, Color.red(colour), Color.green(colour), Color.blue(colour)),
-                    Color.TRANSPARENT, Shader.TileMode.CLAMP)
-                canvas.drawCircle(x, y, radius, paint)
+                canvas.save()
+                canvas.translate(x, y)
+                canvas.drawCircle(0f, 0f, radius, glow)
+                canvas.restore()
             }
         }
     }
