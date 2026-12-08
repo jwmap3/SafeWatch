@@ -21,9 +21,12 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - name: Compile
-        run: ./gradlew :app:compileEdenosDebugKotlin --console=plain 2>&1 | tee compile.log; exit ${PIPESTATUS[0]}
         shell: bash
+        run: |
+          ./gradlew :app:compileEdenosDebugKotlin --console=plain 2>&1 | tee compile.log
+          exit ${PIPESTATUS[0]}
       - name: Say why it failed
         if: failure()
         shell: bash
-        run: grep -E "^e: " compile.log | head -40 | while read -r line; do echo "::error::$line"; done
+        run: |
+          grep -E '^e: ' compile.log | head -40 | while read -r line; do echo "::error::$line"; done
