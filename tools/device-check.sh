@@ -258,6 +258,14 @@ tap "Keyboard";           shot 21f3-tv-keyboard 2
 back
 tap "Back";               shot 21g-tv-back 4
 tap "Exit";               shot 21h-tv-exit 3
+# Quick links on the TV: the browser's start screen, worked with the remote's arrows and OK.
+start;                    sleep 4
+tap "edenTV";             sleep 6
+adb shell am start -n $PKG/.browser.BrowserActivity --es url file:///android_asset/start.html > /dev/null; shot 21k-tv-quicklinks 7
+tap "Arrows";             sleep 1
+pad 0.9,0.5; pad 0.9,0.5; shot 21l-tv-quicklink-picked 1
+pad 0.5,0.5;              shot 21m-tv-quicklink-opened 10
+tap "Exit";               sleep 2
 # A scrubbed movie in edenTV mode: the movie on the pretend TV, the remote on the phone.
 if adb exec-out run-as $PKG ls files/clean/ 2>/dev/null | grep -q mp4; then
   home;                   sleep 4
@@ -275,6 +283,22 @@ tap "Settings";           sleep 2
 tap "Look and sound";     sleep 2
 tap_scrolling "Light";    shot 17-light 5
 start;                    shot 17b-light-home 8
+# The look settings, and edenTV's themes previewed on the phone.
+tap "Settings";           sleep 2
+tap "Look and sound";     sleep 2
+tap_scrolling "Square";   shot 17c-square-corners 4
+tap_scrolling "Larger";   shot 17d-larger-text 4
+tap_scrolling "Standard"; sleep 3
+tap_scrolling "Rounded";  sleep 3
+tap_scrolling "Pebble";   shot 17e-sounds 2
+back
+tap "edenTV";             shot 17f-edentv-settings 6
+tap "Aurora";             shot 17g-edentv-aurora 4
+adb shell input swipe 900 700 200 700 500; shot 17h-edentv-preview-moved 2
+tap_scrolling "Large";    sleep 1
+tap_scrolling "Circle";   sleep 1
+tap_scrolling "Every app"; sleep 1
+adb shell input swipe 540 1400 540 2000 300; shot 17i-edentv-tiles 3
 echo "phone state at the end: $(timeout 20 adb get-state 2>&1)" | tee -a "$OUT/summary.txt"
 
 echo "crash log:" > "$OUT/crash.txt"
