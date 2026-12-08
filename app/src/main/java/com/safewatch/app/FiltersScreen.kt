@@ -60,6 +60,7 @@ class FiltersScreen(private val activity: MainActivity) {
             PLAYER -> player()
             APP -> app()
             LOOK -> look()
+            EDEN_TV -> edenTv()
             else -> main()
         }
     }
@@ -122,6 +123,7 @@ class FiltersScreen(private val activity: MainActivity) {
             entry("Home and tabs", R.drawable.ic_grid, 0xFF6B7280.toInt(),
                 "Opens on " + (mapOf(MainActivity.TAB_BROWSER to "Browser", MainActivity.TAB_YOUTUBE to "YouTube")[Prefs.startTab(ctx)] ?: "Home"), APP),
             entry("Look and sound", R.drawable.ic_palette, 0xFFD6467E.toInt(), listOf("Automatic", "Light", "Dark").getOrElse(Prefs.themeMode(ctx)) { "Automatic" }, LOOK),
+            entry("edenTV", R.drawable.ic_tv, 0xFF2F7A55.toInt(), com.safewatch.app.tv.TvLook.theme(ctx).name, EDEN_TV),
         )
         val pin = Prefs.settingsPin(ctx)
         group(
@@ -369,17 +371,51 @@ class FiltersScreen(private val activity: MainActivity) {
             addView(Ui.divider(ctx))
             addView(Ui.fieldLabel(ctx, "Cards"))
             addView(Ui.swatches(ctx, Palette.cardChoices(ctx), Prefs.customColor(ctx, Prefs.COLOR_CARD)) { pickColor(Prefs.COLOR_CARD, it) })
+        })
+
+        // How things are shaped and move. Corners and text size redraw the screens, so the change shows at once.
+        column.addView(Ui.sectionHeader(ctx, "Feel"))
+        column.addView(Ui.card(ctx).apply {
+            addView(Ui.fieldLabel(ctx, "Corners"))
+            addView(Ui.inset(ctx, Ui.segmented(ctx, listOf("Rounded", "Soft", "Square"), Prefs.corners(ctx)) {
+                Prefs.setCorners(ctx, it)
+                com.safewatch.app.ui.Look.load(ctx)
+                keepSection = true
+                activity.recreate()
+            }))
+            addView(Ui.divider(ctx))
+            addView(Ui.fieldLabel(ctx, "Text size"))
+            addView(Ui.inset(ctx, Ui.segmented(ctx, listOf("Smaller", "Standard", "Larger"), Prefs.textSize(ctx)) {
+                Prefs.setTextSize(ctx, it)
+                keepSection = true
+                activity.recreate()
+            }))
+            addView(Ui.divider(ctx))
+            addView(Ui.fieldLabel(ctx, "Motion"))
+            addView(Ui.inset(ctx, Ui.segmented(ctx, listOf("Full", "Calm"), Prefs.motion(ctx)) {
+                Prefs.setMotion(ctx, it)
+                com.safewatch.app.ui.Look.load(ctx)
+            }))
             addView(Ui.divider(ctx))
             addView(Ui.switchRow(ctx, "Opening animation", Prefs.openingAnimation(ctx)) { Prefs.setOpeningAnimation(ctx, it) })
         })
+        column.addView(Ui.caption(ctx, "Calm makes sheets and edenTV move more simply."))
+
         column.addView(Ui.sectionHeader(ctx, "Sounds"))
         val packs = Sounds.available(ctx)
+        val chosen = Sounds.current(ctx).id
         column.addView(Ui.card(ctx).apply {
-            addView(Ui.inset(ctx, Ui.segmented(ctx, packs.map { it.name }, packs.indexOfFirst { it.id == Prefs.soundPack(ctx) }.coerceAtLeast(0)) {
-                Prefs.setSoundPack(ctx, packs[it].id)
-                Sounds.play(ctx, Sounds.OPEN)
-            }))
-            addView(Ui.divider(ctx))
+            // Each set as a row: tap one to choose it and hear it.
+            packs.forEachIndexed { i, pack ->
+                if (i > 0) addView(Ui.divider(ctx))
+                addView(Ui.row(ctx, pack.name, if (pack.id == chosen) "✓" else soundNote(pack.id), chevron = false) {
+                    Prefs.setSoundPack(ctx, pack.id)
+                    Sounds.play(ctx, Sounds.OPEN)
+                    rebuild()
+                })
+            }
+        })
+        column.addView(Ui.card(ctx).apply {
             addView(Ui.row(ctx, "Volume", chevron = false).apply {
                 addView(android.widget.SeekBar(ctx).apply {
                     max = 100
@@ -392,11 +428,120 @@ class FiltersScreen(private val activity: MainActivity) {
                             if (fromUser) Prefs.setSoundVolume(ctx, value)
                         }
                         override fun onStartTrackingTouch(bar: android.widget.SeekBar) {}
-                        override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Sounds.play(ctx, Sounds.TAP)
+                        override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Sounds.play(ctx, Sounds.OPEN)
                     })
                 }, LinearLayout.LayoutParams(Ui.dp(ctx, 200), -2))
             })
+            addView(Ui.divider(ctx))
+            addView(Ui.switchRow(ctx, "Tap and move sounds", Prefs.smallSounds(ctx)) { Prefs.setSmallSounds(ctx, it) })
+            addView(Ui.divider(ctx))
+            addView(Ui.switchRow(ctx, "Gentle vibration", Prefs.haptics(ctx)) { Prefs.setHaptics(ctx, it); if (it) Sounds.play(ctx, Sounds.TAP) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(ctx, 12) })
+        column.addView(Ui.caption(ctx, "With tap sounds off, only opening, playing and a finished movie make a sound."))
+    }
+
+    private fun soundNote(id: String) = when (id) {
+        "eden" -> "Warm, wooden"
+        "pebble" -> "Quietest"
+        "breeze" -> "Light, airy"
+        "glass" -> "Bright"
+        "arcade" -> "Playful"
+        "starship" -> "Sci-fi"
+        else -> ""
+    }
+
+    /** edenTV's look, with the TV home drawn small above the choices so each change can be seen on the phone. */
+    private fun edenTv() {
+        val ctx = activity
+        header("edenTV")
+        val preview = com.safewatch.app.tv.TvPreview(ctx)
+        column.addView(preview, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(ctx, 8) })
+        column.addView(Ui.caption(ctx, "Swipe across it to try it. Tap to open, swipe up to go back."))
+
+        column.addView(Ui.sectionHeader(ctx, "Theme"))
+        val themes = com.safewatch.app.tv.TvLook.themes
+        val strip = LinearLayout(ctx).apply { setPadding(Ui.dp(ctx, 2), Ui.dp(ctx, 4), Ui.dp(ctx, 2), Ui.dp(ctx, 4)) }
+        fun paintThemes() {
+            val picked = com.safewatch.app.tv.TvLook.theme(ctx).id
+            for (i in 0 until strip.childCount) {
+                val card = strip.getChildAt(i) as LinearLayout
+                val face = card.getChildAt(0)
+                face.foreground = if (themes[i].id == picked) android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = Ui.dp(ctx, 12) * com.safewatch.app.ui.Look.cornerScale
+                    setStroke(Ui.dp(ctx, 3), Ui.color(ctx, R.color.accent))
+                } else null
+            }
+        }
+        themes.forEach { theme ->
+            strip.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                addView(FrameLayout(ctx).apply {
+                    background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(theme.lights.firstOrNull() ?: theme.top, theme.top, theme.bottom)).apply {
+                        cornerRadius = Ui.dp(ctx, 12) * com.safewatch.app.ui.Look.cornerScale
+                    }
+                    // A tiny row of tiles, so the swatch reads as a TV home.
+                    addView(LinearLayout(ctx).apply {
+                        gravity = android.view.Gravity.CENTER
+                        repeat(3) { n ->
+                            addView(android.view.View(ctx).apply {
+                                background = Ui.rounded(if (theme.light) 0x33000000 else 0x55FFFFFF, Ui.dp(ctx, 3).toFloat())
+                                if (n == 1) { scaleX = 1.25f; scaleY = 1.25f }
+                            }, LinearLayout.LayoutParams(Ui.dp(ctx, 12), Ui.dp(ctx, 12)).apply { marginStart = Ui.dp(ctx, 3); marginEnd = Ui.dp(ctx, 3) })
+                        }
+                    }, FrameLayout.LayoutParams(-1, -1))
+                }, LinearLayout.LayoutParams(Ui.dp(ctx, 92), Ui.dp(ctx, 52)))
+                addView(android.widget.TextView(ctx).apply {
+                    text = theme.name
+                    textSize = 12f
+                    gravity = android.view.Gravity.CENTER
+                    setTextColor(Ui.color(ctx, R.color.text_secondary))
+                    setPadding(0, Ui.dp(ctx, 6), 0, 0)
+                })
+                setPadding(Ui.dp(ctx, 4), 0, Ui.dp(ctx, 4), 0)
+                foreground = Ui.ripple(ctx)
+                setOnClickListener {
+                    Sounds.play(ctx, Sounds.TAP)
+                    Prefs.setTvTheme(ctx, theme.id)
+                    paintThemes()
+                    preview.refresh()
+                }
+            })
+        }
+        paintThemes()
+        column.addView(android.widget.HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(strip)
         })
+
+        column.addView(Ui.sectionHeader(ctx, "Apps"))
+        column.addView(Ui.card(ctx).apply {
+            addView(Ui.fieldLabel(ctx, "Size"))
+            addView(Ui.inset(ctx, Ui.segmented(ctx, listOf("Small", "Medium", "Large"), Prefs.tvTileSize(ctx)) {
+                Prefs.setTvTileSize(ctx, it); preview.refresh()
+            }))
+            addView(Ui.divider(ctx))
+            addView(Ui.fieldLabel(ctx, "Shape"))
+            addView(Ui.inset(ctx, Ui.segmented(ctx, listOf("Rounded", "Circle", "Square"), Prefs.tvTileShape(ctx)) {
+                Prefs.setTvTileShape(ctx, it); preview.refresh()
+            }))
+            addView(Ui.divider(ctx))
+            addView(Ui.fieldLabel(ctx, "Names"))
+            addView(Ui.inset(ctx, Ui.segmented(ctx, listOf("Picked app", "Every app"), if (Prefs.tvAllNames(ctx)) 1 else 0) {
+                Prefs.setTvAllNames(ctx, it == 1); preview.refresh()
+            }))
+        })
+
+        column.addView(Ui.sectionHeader(ctx, "Screen"))
+        column.addView(Ui.card(ctx).apply {
+            addView(Ui.switchRow(ctx, "Glow in the picked app's colour", Prefs.tvGlow(ctx)) { Prefs.setTvGlow(ctx, it); preview.refresh() })
+            addView(Ui.divider(ctx))
+            addView(Ui.switchRow(ctx, "Moving background", Prefs.tvMotion(ctx)) { Prefs.setTvMotion(ctx, it); preview.refresh() })
+            addView(Ui.divider(ctx))
+            addView(Ui.switchRow(ctx, "Clock", Prefs.tvClock(ctx)) { Prefs.setTvClock(ctx, it); preview.refresh() })
+        })
+        column.addView(Ui.caption(ctx, "The TV shows the new look the next time edenTV opens."))
     }
 
     private fun superclean() {
@@ -753,6 +898,7 @@ class FiltersScreen(private val activity: MainActivity) {
         private const val PLAYER = "player"
         private const val APP = "app"
         private const val LOOK = "look"
+        private const val EDEN_TV = "edentv"
         private val ENGINES = listOf("google" to "Google", "duckduckgo" to "DuckDuckGo", "bing" to "Bing")
     }
 

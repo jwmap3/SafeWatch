@@ -14,6 +14,11 @@ import com.safewatch.app.ui.Ui
  * sign in to them, with a plain statement of where those sign-ins are kept.
  */
 class WelcomeActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
 
     private lateinit var column: LinearLayout
 

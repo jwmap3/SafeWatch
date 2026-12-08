@@ -33,6 +33,7 @@ class SafeWatchApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.safewatch.app.ui.Look.load(this)
         // If the app ever closes on an error, the error is kept, to show and copy the next time it opens.
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->

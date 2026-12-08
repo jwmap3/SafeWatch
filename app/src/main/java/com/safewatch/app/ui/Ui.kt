@@ -43,8 +43,9 @@ object Ui {
     /** A colour by name, with the viewer's own colour choices applied. */
     fun color(ctx: Context, id: Int): Int = Palette.color(ctx, id)
 
+    /** A rounded shape in [color]; how round follows the corner style chosen in Settings. */
     fun rounded(color: Int, radius: Float): GradientDrawable =
-        GradientDrawable().apply { setColor(color); cornerRadius = radius }
+        GradientDrawable().apply { setColor(color); cornerRadius = radius * Look.cornerScale }
 
     fun ripple(ctx: Context): Drawable? {
         val value = TypedValue()
@@ -199,7 +200,7 @@ object Ui {
             thumbTintList = ColorStateList(states, intArrayOf(accent, color(ctx, R.color.text_secondary)))
             trackTintList = ColorStateList(states, intArrayOf((accent and 0x00FFFFFF) or (0x66 shl 24), color(ctx, R.color.fill)))
             isChecked = checked
-            setOnCheckedChangeListener { _, on -> onChange(on) }
+            setOnCheckedChangeListener { _, on -> Sounds.play(ctx, Sounds.TOGGLE); onChange(on) }
         }
         return row(ctx, title, chevron = false).apply {
             addView(toggle)

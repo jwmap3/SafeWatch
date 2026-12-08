@@ -34,6 +34,11 @@ import org.json.JSONObject
  * built-in browser, where the filters apply.
  */
 class TitleActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
 
     private lateinit var title: Title
     private lateinit var watchHolder: LinearLayout

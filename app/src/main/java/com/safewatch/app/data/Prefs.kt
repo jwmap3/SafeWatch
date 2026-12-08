@@ -293,7 +293,57 @@ object Prefs {
 
     // ---- Sounds ----
 
-    fun soundPack(ctx: Context): String = prefs(ctx).getString("soundPack", "soft")!!
+    fun soundPack(ctx: Context): String = prefs(ctx).getString("soundPack", "eden")!!
+
+    /** Whether the small sounds (taps, moves along a row, switches) play; opening, playing and done always do. */
+    fun smallSounds(ctx: Context): Boolean = prefs(ctx).getBoolean("smallSounds", true)
+    fun setSmallSounds(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("smallSounds", on).apply()
+
+    /** A light tick of vibration with taps. */
+    fun haptics(ctx: Context): Boolean = prefs(ctx).getBoolean("haptics", false)
+    fun setHaptics(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("haptics", on).apply()
+
+    // ---- Look: corners, text size and motion, across the whole app ----
+
+    /** 0 rounded (as made), 1 soft, 2 square. */
+    fun corners(ctx: Context): Int = prefs(ctx).getInt("corners", 0)
+    fun setCorners(ctx: Context, v: Int) = prefs(ctx).edit().putInt("corners", v).apply()
+
+    /** 0 smaller, 1 standard, 2 larger. */
+    fun textSize(ctx: Context): Int = prefs(ctx).getInt("textSize", 1)
+    fun setTextSize(ctx: Context, v: Int) = prefs(ctx).edit().putInt("textSize", v).apply()
+
+    /** 0 full, with springs and glides; 1 calm, quicker and plainer. */
+    fun motion(ctx: Context): Int = prefs(ctx).getInt("motion", 0)
+    fun setMotion(ctx: Context, v: Int) = prefs(ctx).edit().putInt("motion", v).apply()
+
+    // ---- edenTV's look ----
+
+    fun tvTheme(ctx: Context): String = prefs(ctx).getString("tvTheme", "eden")!!
+    fun setTvTheme(ctx: Context, id: String) = prefs(ctx).edit().putString("tvTheme", id).apply()
+
+    /** 0 small, 1 medium, 2 large. */
+    fun tvTileSize(ctx: Context): Int = prefs(ctx).getInt("tvTileSize", 1)
+    fun setTvTileSize(ctx: Context, v: Int) = prefs(ctx).edit().putInt("tvTileSize", v).apply()
+
+    /** 0 rounded squares, 1 circles, 2 squares. */
+    fun tvTileShape(ctx: Context): Int = prefs(ctx).getInt("tvTileShape", 0)
+    fun setTvTileShape(ctx: Context, v: Int) = prefs(ctx).edit().putInt("tvTileShape", v).apply()
+
+    /** Whether every app's name shows under it, not only the picked one's. */
+    fun tvAllNames(ctx: Context): Boolean = prefs(ctx).getBoolean("tvAllNames", false)
+    fun setTvAllNames(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("tvAllNames", on).apply()
+
+    fun tvClock(ctx: Context): Boolean = prefs(ctx).getBoolean("tvClock", true)
+    fun setTvClock(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("tvClock", on).apply()
+
+    /** Whether the glow behind the row takes the colour of the picked app. */
+    fun tvGlow(ctx: Context): Boolean = prefs(ctx).getBoolean("tvGlow", true)
+    fun setTvGlow(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("tvGlow", on).apply()
+
+    /** Whether the background drifts slowly. */
+    fun tvMotion(ctx: Context): Boolean = prefs(ctx).getBoolean("tvMotion", true)
+    fun setTvMotion(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("tvMotion", on).apply()
 
     fun setSoundPack(ctx: Context, id: String) = prefs(ctx).edit().putString("soundPack", id).apply()
 

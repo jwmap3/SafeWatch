@@ -50,6 +50,11 @@ import java.util.concurrent.Executors
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
 
     private lateinit var player: ExoPlayer
     private lateinit var playerView: PlayerView

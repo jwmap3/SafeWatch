@@ -26,6 +26,11 @@ import com.safewatch.app.ui.Ui
  * that opens the built-in browser. The viewer can put the tabs in any order and hide all but Settings.
  */
 class MainActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
 
     private lateinit var content: FrameLayout
     private lateinit var home: HomeScreen

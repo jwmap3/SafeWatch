@@ -17,6 +17,11 @@ import com.safewatch.core.WordList
  * level decides which start switched on; anything changed here stays as set.
  */
 class WordsActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
 
     private lateinit var settings: FilterSettings
     private lateinit var column: LinearLayout

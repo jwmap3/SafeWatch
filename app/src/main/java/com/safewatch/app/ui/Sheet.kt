@@ -29,7 +29,7 @@ class Sheet(private val activity: Activity) {
     private val scrim = View(activity).apply { setBackgroundColor(Color.argb(140, 0, 0, 0)); alpha = 0f }
     private val card = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        val r = Ui.dp(activity, 28).toFloat()
+        val r = Ui.dp(activity, 28) * Look.cornerScale
         background = GradientDrawable().apply {
             setColor(Ui.color(activity, R.color.card))
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
@@ -89,12 +89,13 @@ class Sheet(private val activity: Activity) {
     fun show(): Sheet {
         if (activity.isFinishing) return this
         dialog.show()
+        Sounds.play(activity, Sounds.OPEN)
         card.visibility = View.INVISIBLE
         card.post {
             card.translationY = card.height.toFloat()
             card.visibility = View.VISIBLE
-            card.animate().translationY(0f).setDuration(380).setInterpolator(EASE_OUT).start()
-            scrim.animate().alpha(1f).setDuration(280).start()
+            card.animate().translationY(0f).setDuration(Look.ms(380)).setInterpolator(EASE_OUT).start()
+            scrim.animate().alpha(1f).setDuration(Look.ms(280)).start()
         }
         return this
     }
@@ -104,8 +105,9 @@ class Sheet(private val activity: Activity) {
         if (then != null) onClosed = then
         if (closing) return
         closing = true
-        scrim.animate().alpha(0f).setDuration(200).start()
-        card.animate().translationY(card.height.toFloat()).setDuration(240).setInterpolator(EASE_IN)
+        if (then == null) Sounds.play(activity, Sounds.BACK)
+        scrim.animate().alpha(0f).setDuration(Look.ms(200)).start()
+        card.animate().translationY(card.height.toFloat()).setDuration(Look.ms(240)).setInterpolator(EASE_IN)
             .withEndAction {
                 try { dialog.dismiss() } catch (e: Exception) { /* the screen went first */ }
                 onClosed?.invoke()
@@ -115,15 +117,15 @@ class Sheet(private val activity: Activity) {
     /** Swaps the sheet's content for new content with a quick cross-fade, keeping the height change smooth. */
     fun swap(fill: (LinearLayout) -> Unit) {
         val from = card.height
-        body.animate().alpha(0f).setDuration(120).withEndAction {
+        body.animate().alpha(0f).setDuration(Look.ms(120)).withEndAction {
             body.removeAllViews()
             fill(body)
             card.measure(View.MeasureSpec.makeMeasureSpec(card.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
             val to = card.measuredHeight
             // Slides from the old height to the new one, so the card grows or shrinks rather than jumping.
             card.translationY = (to - from).toFloat().coerceAtLeast(0f)
-            card.animate().translationY(0f).setDuration(260).setInterpolator(EASE_OUT).start()
-            body.animate().alpha(1f).setDuration(180).start()
+            card.animate().translationY(0f).setDuration(Look.ms(260)).setInterpolator(EASE_OUT).start()
+            body.animate().alpha(1f).setDuration(Look.ms(180)).start()
         }.start()
     }
 
@@ -143,8 +145,8 @@ class Sheet(private val activity: Activity) {
                     dragging = false
                     if (card.translationY > card.height * 0.25f) close()
                     else {
-                        card.animate().translationY(0f).setDuration(220).setInterpolator(EASE_OUT).start()
-                        scrim.animate().alpha(1f).setDuration(220).start()
+                        card.animate().translationY(0f).setDuration(Look.ms(220)).setInterpolator(EASE_OUT).start()
+                        scrim.animate().alpha(1f).setDuration(Look.ms(220)).start()
                     }
                 }
             }
@@ -161,8 +163,8 @@ class Sheet(private val activity: Activity) {
         fun pressable(view: View) {
             view.setOnTouchListener { v, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start()
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(EASE_OUT).start()
+                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(Look.ms(90)).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(Look.ms(160)).setInterpolator(EASE_OUT).start()
                 }
                 false
             }

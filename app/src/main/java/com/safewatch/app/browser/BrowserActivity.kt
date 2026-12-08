@@ -83,6 +83,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * cookie store, as in any browser. The app never reads or stores passwords.
  */
 open class BrowserActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
 
     /**
      * False for the Browser tab. [WatchActivity] turns it on: no address bar, and once
@@ -822,6 +827,9 @@ open class BrowserActivity : AppCompatActivity() {
     }
 
     private fun key(code: Int) {
+        // On the start screen the arrows move between the quick links, and OK opens one.
+        val links = quickLinks
+        if (fullscreenView == null && links != null && links.visibility == View.VISIBLE && links.key(code)) return
         val target = fullscreenView ?: web
         target.requestFocus()
         target.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
@@ -841,7 +849,9 @@ open class BrowserActivity : AppCompatActivity() {
         val screen = tv ?: return
         if (!screen.pointerShown()) { screen.movePointer(0f, 0f); return }
         screen.movePointer(0f, 0f)
-        val target = fullscreenView ?: web
+        // The quick links sit over the page, so a click on the start screen goes to them, not the page behind.
+        val links = quickLinks
+        val target: View = fullscreenView ?: if (links != null && links.visibility == View.VISIBLE) stage else web
         val (x, y) = pointerOnPage(target)
         val down = SystemClock.uptimeMillis()
         for ((action, time) in listOf(MotionEvent.ACTION_DOWN to down, MotionEvent.ACTION_UP to down + 50)) {
@@ -1876,6 +1886,7 @@ open class BrowserActivity : AppCompatActivity() {
             val t = text.trim()
             return when {
                 t.startsWith("http://") || t.startsWith("https://") -> t
+                t.startsWith("file:///android_asset/") -> t // edenOS's own start screen
                 looksLikeAddress(t) -> "https://$t"
                 else -> searchPrefix + android.net.Uri.encode(t)
             }

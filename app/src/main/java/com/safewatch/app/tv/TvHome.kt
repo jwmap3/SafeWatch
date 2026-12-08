@@ -32,7 +32,7 @@ import java.io.File
  * services, YouTube, the browser and their scrubbed movies), each with its own icon. The phone's remote moves
  * along the row; the chosen app grows and the glow behind the row takes on its colour.
  */
-class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLayout(context) {
+class TvHome(context: Context, private val preview: Boolean = false, private val onChoose: (Choice) -> Unit) : FrameLayout(context) {
     sealed class Choice {
         data class Page(val url: String) : Choice()
         data class Service(val name: String, val url: String) : Choice()
@@ -52,8 +52,16 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
         val wide: Boolean = false,
     )
 
+    private val theme = TvLook.theme(context)
+    private val tileDp = TvLook.tileDp(context)
+    private val corner = TvLook.cornerShare(context)
+    private val allNames = com.safewatch.app.data.Prefs.tvAllNames(context)
+    private val followGlow = com.safewatch.app.data.Prefs.tvGlow(context)
+    private val calm = com.safewatch.app.ui.Look.calm
+    /** The face of each tile (where its outline goes), when the tile also carries its name under it. */
+    private val faces = HashMap<View, View>()
     private val glow = View(context)
-    private var glowColor = Color.parseColor("#2F5A44")
+    private var glowColor = theme.glow
     private var glowAnim: ValueAnimator? = null
     private val strip = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
@@ -71,13 +79,13 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
     private val heading = TextView(context).apply {
         textSize = 15f
         letterSpacing = 0.12f
-        setTextColor(Color.argb(150, 255, 255, 255))
+        setTextColor(theme.textDim(150))
         gravity = Gravity.CENTER
     }
     private val name = TextView(context).apply {
         textSize = 34f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(Color.WHITE)
+        setTextColor(theme.text)
         gravity = Gravity.CENTER
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
@@ -85,7 +93,7 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
     private val hint = TextView(context).apply {
         text = "Swipe on your phone to move  ·  tap to open"
         textSize = 15f
-        setTextColor(Color.argb(120, 255, 255, 255))
+        setTextColor(theme.textDim(120))
         gravity = Gravity.CENTER
     }
 
@@ -97,8 +105,9 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
     private var scrollCarry = 0f
 
     init {
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#0B1410"), Color.parseColor("#040706")))
         clipChildren = false
+        // The theme's background, with its soft lights drifting if the viewer lets it move.
+        addView(TvLook.Backdrop(context, theme, com.safewatch.app.data.Prefs.tvMotion(context) && !calm), LayoutParams(-1, -1))
         // A soft wash of colour behind the row, in the colour of the app that is picked.
         glow.background = glowDrawable(glowColor)
         addView(glow, LayoutParams(-1, -1))
@@ -107,10 +116,10 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
             gravity = Gravity.CENTER_VERTICAL
             setPadding(side, dp(36), side, 0)
             addView(Ui.logo(context, 46))
-            addView(com.safewatch.app.ui.Brand.wordmark(context, 28f, onDark = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
-            addView(TextClock(context).apply {
+            addView(com.safewatch.app.ui.Brand.wordmark(context, 28f, onDark = !theme.light), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
+            if (com.safewatch.app.data.Prefs.tvClock(context)) addView(TextClock(context).apply {
                 textSize = 26f
-                setTextColor(Color.argb(220, 255, 255, 255))
+                setTextColor(theme.textDim(220))
             })
         }, LayoutParams(-1, -2, Gravity.TOP))
 
@@ -120,10 +129,11 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
             gravity = Gravity.CENTER_HORIZONTAL
             clipChildren = false
             addView(heading, LinearLayout.LayoutParams(-1, -2))
-            addView(strip, LinearLayout.LayoutParams(-1, dp(260)))
+            addView(strip, LinearLayout.LayoutParams(-1, dp((tileDp * 1.3f).toInt() + 64 + if (allNames) 40 else 0)))
             addView(name, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); leftMargin = side; rightMargin = side })
         }, LayoutParams(-1, -2, Gravity.CENTER).apply { topMargin = dp(30) })
         addView(hint, LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = dp(30) })
+        if (preview) hint.text = "Swipe here to try it"
         hint.animate().alpha(0f).setStartDelay(7000).setDuration(800).start()
 
         show(topApps(), 0, entering = true)
@@ -135,7 +145,8 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
             list += App(s.name, host = android.net.Uri.parse(s.homeUrl).host, choice = Choice.Service(s.name, s.homeUrl))
         }
         list += App("YouTube", host = "www.youtube.com", choice = Choice.Service("YouTube", "https://www.youtube.com/"))
-        list += App("Browser", iconRes = R.drawable.ic_globe, color = Color.parseColor("#2E5BBA"), choice = Choice.Page("https://www.google.com/"))
+        // The browser opens on its own start screen, with the family's quick links.
+        list += App("Browser", iconRes = R.drawable.ic_globe, color = Color.parseColor("#2E5BBA"), choice = Choice.Page(com.safewatch.app.browser.BrowserActivity.START_PAGE))
         val copies = CleanCopy.all(context)
         if (copies.isNotEmpty()) list += App("Scrubbed Movies", iconRes = R.drawable.ic_logo, color = Color.parseColor("#2F7A55"), children = {
             CleanCopy.all(context).map { c -> App(c.title, choice = Choice.Copy(c.file, c.title), picture = c.thumb?.absolutePath, wide = true) }
@@ -171,45 +182,66 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
 
     private var levelName = ""
 
-    /** An app: its icon on a rounded square, filled with the colour at the icon's edges. */
-    private fun appTile(app: App): View = FrameLayout(context).apply {
-        contentDescription = app.name
-        val size = dp(150)
-        layoutParams = LinearLayout.LayoutParams(size, size).apply { marginStart = dp(18); marginEnd = dp(18); gravity = Gravity.CENTER_VERTICAL }
-        val face = Ui.rounded(app.color, dp(34).toFloat())
-        background = face
-        clipToOutline = true
-        tag = app.color
+    /** An app: its icon on a rounded square (or circle, or square), filled with the colour at the icon's edges. */
+    private fun appTile(app: App): View {
+        val size = dp(tileDp)
+        val radius = size * corner
+        val face = FrameLayout(context)
+        val fill = Ui.rounded(app.color, radius / com.safewatch.app.ui.Look.cornerScale)
+        face.background = fill
+        face.clipToOutline = true
+        face.contentDescription = app.name
         val letter = TextView(context).apply {
             text = app.name.take(1).uppercase()
-            textSize = 56f
+            textSize = tileDp * 0.37f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
         if (app.iconRes != 0) {
-            addView(ImageView(context).apply {
+            face.addView(ImageView(context).apply {
                 setImageResource(app.iconRes)
                 if (app.iconRes != R.drawable.ic_logo) imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-            }, LayoutParams(dp(74), dp(74), Gravity.CENTER))
-        } else addView(letter, LayoutParams(-1, -1))
+            }, LayoutParams(size / 2, size / 2, Gravity.CENTER))
+        } else face.addView(letter, LayoutParams(-1, -1))
+        face.foreground = GradientDrawable().apply { cornerRadius = radius; setStroke(dp(4), Color.TRANSPARENT) }
+        val tile: View = if (!allNames) face else LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            addView(face, LinearLayout.LayoutParams(size, size))
+            addView(TextView(context).apply {
+                text = app.name
+                textSize = 15f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setTextColor(theme.textDim(210))
+                setPadding(0, dp(12), 0, 0)
+            }, LinearLayout.LayoutParams(size + dp(24), -2))
+        }
+        faces[tile] = face
+        tile.layoutParams = LinearLayout.LayoutParams(if (allNames) size + dp(24) else size, if (allNames) -2 else size).apply {
+            marginStart = dp(18); marginEnd = dp(18); gravity = Gravity.CENTER_VERTICAL
+        }
+        tile.tag = app.color
         val host = app.host
         if (host != null) {
             val image = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER; alpha = 0f }
-            addView(image, LayoutParams(-1, -1))
+            face.addView(image, LayoutParams(-1, -1))
             AppIcons.load(context, host) { icon ->
                 image.setImageBitmap(icon.bitmap)
-                val pad = if (icon.fullBleed) 0 else dp(30)
+                val pad = if (icon.fullBleed) 0 else size / 5
                 image.setPadding(pad, pad, pad, pad)
                 image.scaleType = if (icon.fullBleed) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                face.setColor(icon.edge)
-                tag = icon.glow
+                fill.setColor(icon.edge)
+                tile.tag = icon.glow
                 image.animate().alpha(1f).setDuration(250).start()
                 letter.animate().alpha(0f).setDuration(250).start()
-                if (tiles.getOrNull(index) === this) tint(icon.glow)
+                if (tiles.getOrNull(index) === tile) tint(icon.glow)
             }
         }
-        foreground = GradientDrawable().apply { cornerRadius = dp(34).toFloat(); setStroke(dp(4), Color.TRANSPARENT) }
+        return tile
     }
 
     /** A scrubbed movie: its cover, wide. */
@@ -245,11 +277,11 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
             if (!instant) {
                 t.animate().cancel()
                 t.animate().scaleX(scale).scaleY(scale).alpha(if (on) 1f else 0.55f).translationX(0f).translationY(0f)
-                    .setStartDelay(0).setDuration(if (on) 340 else 260)
-                    .setInterpolator(if (on) OvershootInterpolator(1.6f) else Sheet.EASE_OUT).start()
+                    .setStartDelay(0).setDuration(if (calm) 180 else if (on) 340 else 260)
+                    .setInterpolator(if (on && !calm) OvershootInterpolator(1.6f) else Sheet.EASE_OUT).start()
             }
             t.translationZ = if (on) dp(16).toFloat() else 0f
-            (t.foreground as? GradientDrawable)?.setStroke(dp(4), if (on) Color.WHITE else Color.TRANSPARENT)
+            ((faces[t] ?: t).foreground as? GradientDrawable)?.setStroke(dp(4), if (on) theme.ring else Color.TRANSPARENT)
         }
         val tile = tiles[index]
         // The name under the row changes with a quick fade and lift.
@@ -263,9 +295,9 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
                 name.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(Sheet.EASE_OUT).start()
             }.start()
         }
-        (tile.tag as? Int)?.let { tint(it) }
+        if (followGlow) (tile.tag as? Int)?.let { tint(it) }
         center(tile, instant)
-        if (sound) Sounds.play(context, Sounds.TAP)
+        if (sound) Sounds.play(context, Sounds.MOVE)
         tile.isFocusable = true
     }
 
@@ -275,7 +307,7 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
         scrollAnim?.cancel()
         if (instant) { strip.scrollTo(target, 0); return }
         scrollAnim = ObjectAnimator.ofInt(strip, "scrollX", strip.scrollX, target).apply {
-            duration = 380
+            duration = if (calm) 220 else 380
             interpolator = Sheet.EASE_OUT
             start()
         }
@@ -283,7 +315,7 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
 
     /** The glow behind the row fades to [color]. */
     private fun tint(color: Int) {
-        if (color == glowColor) return
+        if (color == glowColor || !followGlow) return
         glowAnim?.cancel()
         val from = glowColor
         glowColor = color
@@ -296,9 +328,9 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
 
     private fun glowDrawable(color: Int) = GradientDrawable().apply {
         gradientType = GradientDrawable.RADIAL_GRADIENT
-        gradientRadius = (resources.displayMetrics.widthPixels * 0.55f).coerceAtLeast(dp(400).toFloat())
+        gradientRadius = ((if (width > 0) width else resources.displayMetrics.widthPixels) * 0.55f).coerceAtLeast(dp(300).toFloat())
         setGradientCenter(0.5f, 0.55f)
-        colors = intArrayOf(Color.argb(115, Color.red(color), Color.green(color), Color.blue(color)), Color.TRANSPARENT)
+        colors = intArrayOf(Color.argb(if (theme.light) 90 else 115, Color.red(color), Color.green(color), Color.blue(color)), Color.TRANSPARENT)
     }
 
     // ---- Worked from the phone ----
@@ -375,6 +407,11 @@ class TvHome(context: Context, private val onChoose: (Choice) -> Unit) : FrameLa
                 return
             }
         }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        glow.background = glowDrawable(glowColor) // sized to this screen
     }
 
     private fun dp(v: Int) = Ui.dp(context, v)

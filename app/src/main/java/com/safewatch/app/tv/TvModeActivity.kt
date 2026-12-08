@@ -28,6 +28,11 @@ import com.safewatch.app.ui.Ui
  * a YouTube video or a quick link and it opens on the TV, filtered as everywhere else in edenOS.
  */
 class TvModeActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
     private var stage: TvStage? = null
     private var home: TvHome? = null
     private var stopWatching: (() -> Unit)? = null

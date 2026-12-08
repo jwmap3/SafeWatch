@@ -27,6 +27,9 @@ import com.safewatch.app.ui.Ui
  */
 class QuickLinks(context: Context, private val onOpen: (String) -> Unit) : FrameLayout(context) {
     private val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    /** The six tiles, and which one the TV remote's arrows have picked (-1 for none yet). */
+    private val tiles = ArrayList<View>()
+    private var picked = -1
 
     init {
         setBackgroundColor(Ui.color(context, R.color.bg))
@@ -53,11 +56,15 @@ class QuickLinks(context: Context, private val onOpen: (String) -> Unit) : Frame
 
     fun refresh() {
         grid.removeAllViews()
+        tiles.clear()
+        picked = -1
         val links = Prefs.quickLinks(context)
         for (rowStart in 0 until 6 step 3) {
             val row = LinearLayout(context).apply { gravity = Gravity.CENTER }
             for (i in rowStart until rowStart + 3) {
-                row.addView(tile(links.getOrNull(i), i), LinearLayout.LayoutParams(0, -2, 1f))
+                val tile = tile(links.getOrNull(i), i)
+                tiles += tile
+                row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f))
             }
             grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(context, 18) })
         }
@@ -123,6 +130,43 @@ class QuickLinks(context: Context, private val onOpen: (String) -> Unit) : Frame
         setOnLongClickListener {
             if (link == null) edit(index, null) else choose(index, link)
             true
+        }
+    }
+
+    /**
+     * A key from the TV remote: the arrows move between the tiles (three across, two down) and OK opens the one
+     * picked. Returns whether the key was used.
+     */
+    fun key(code: Int): Boolean {
+        if (tiles.isEmpty()) return false
+        val next = when (code) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> if (picked < 0) 0 else if (picked % 3 > 0) picked - 1 else picked
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> if (picked < 0) 0 else if (picked % 3 < 2) picked + 1 else picked
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> if (picked < 0) 0 else if (picked >= 3) picked - 3 else picked
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> if (picked < 0) 0 else if (picked < 3) picked + 3 else picked
+            android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
+                if (picked < 0) { pick(0); return true }
+                tiles[picked].performClick()
+                return true
+            }
+            else -> return false
+        }
+        pick(next.coerceIn(0, tiles.size - 1))
+        return true
+    }
+
+    /** Shows which tile is picked: it grows a little and gets an outline. */
+    private fun pick(i: Int) {
+        if (i != picked) Sounds.play(context, Sounds.MOVE)
+        picked = i
+        tiles.forEachIndexed { n, t ->
+            val on = n == i
+            t.animate().scaleX(if (on) 1.12f else 1f).scaleY(if (on) 1.12f else 1f).setDuration(180).start()
+            val box = (t as? LinearLayout)?.getChildAt(0) ?: return@forEachIndexed
+            box.foreground = if (on) android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = Ui.dp(context, 20) * com.safewatch.app.ui.Look.cornerScale
+                setStroke(Ui.dp(context, 3), Palette.color(context, R.color.accent))
+            } else null
         }
     }
 

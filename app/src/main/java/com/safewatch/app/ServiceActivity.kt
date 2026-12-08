@@ -24,6 +24,11 @@ import com.safewatch.app.ui.Ui
  * site, which the button at the top opens.
  */
 class ServiceActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
 
     private lateinit var service: Service
     private lateinit var column: LinearLayout

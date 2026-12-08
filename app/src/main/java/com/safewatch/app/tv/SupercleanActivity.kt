@@ -31,6 +31,11 @@ import com.safewatch.core.Superclean
  */
 @UnstableApi
 class SupercleanActivity : AppCompatActivity() {
+    /** Opens with the text size chosen in Settings. */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.safewatch.app.ui.Look.wrap(newBase))
+    }
+
     private lateinit var source: CleanSource
     private var replaces: String? = null
     private lateinit var body: LinearLayout
