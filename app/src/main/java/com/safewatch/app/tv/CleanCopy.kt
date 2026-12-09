@@ -299,6 +299,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         // Nudity, from checking the pictures, unless this video was checked before.
         if (settings.nudity != Strictness.OFF && tags.none { it.source == Tag.SOURCE_SCAN }) {
             share(if (superclean) 25 else 35, if (superclean) 35 else 55)
+            scanStep = if (superclean) "Check 1 of 2: the phone looks for nudity (Claude checks all your other choices next)" else "Checking the pictures for nudity"
             val found = scan(input, durationMs)
             if (found == null) notes += "nudity detection is not set up, so nothing was blurred"
             else {
@@ -494,6 +495,12 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
 
     // ---- Finding nudity ----
 
+    /**
+     * What the phone's own nudity check is called while it runs. In a Superclean it says that Claude's check of
+     * everything else chosen comes after it, so it does not look as if only nudity is being taken out.
+     */
+    private var scanStep = "Checking the pictures for nudity"
+
     /** Checks a picture every second or so through the whole video. Null when detection is not set up. */
     private fun scan(file: File, durationMs: Long): List<Tag>? {
         val detector = NudityDetector.open(context) ?: return null
@@ -517,7 +524,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                 if (frame != null) samples += t to (try { detector.maxLevel(frame, testing) } catch (e: Exception) { 0 })
                 looked++
                 speed.add(1)
-                report("Checking the pictures for nudity", (t * 100 / durationMs).toInt(),
+                report(scanStep, (t * 100 / durationMs).toInt(),
                     "Picture ${count(looked)} of ${count(pictures)}" + speed.text { "${it} a second" } + speed.left(pictures - looked))
                 t += step
             }

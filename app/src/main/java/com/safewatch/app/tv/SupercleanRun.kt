@@ -85,7 +85,7 @@ class SupercleanRun(
                     made += sheet.size
                     val spent = (android.os.SystemClock.elapsedRealtime() - started).coerceAtLeast(1)
                     val rate = made * 1000.0 / spent
-                    report("Superclean: getting pictures ready for Claude", (made * 100L / times.size).toInt(),
+                    report("Check 2 of 2: getting pictures ready for Claude", (made * 100L / times.size).toInt(),
                         "Picture ${"%,d".format(made)} of ${"%,d".format(times.size)}" +
                             (if (spent > 2000) " · ${"%.0f".format(rate)} a second" else "") +
                             " · Claude has answered ${answered.get()} of ${batches.size}")
@@ -97,7 +97,7 @@ class SupercleanRun(
                 if (keyRefused) break
             }
             pending.forEachIndexed { i, f ->
-                report("Superclean: Claude is looking at the pictures", 90 + i * 10 / maxOf(1, pending.size),
+                report("Check 2 of 2: Claude is looking at the pictures", 90 + i * 10 / maxOf(1, pending.size),
                     "Claude has answered ${answered.get()} of ${batches.size}")
                 flags += f.get()
             }
@@ -164,7 +164,7 @@ class SupercleanRun(
         val system = Superclean.wordsSystem(wishes)
         chunks.forEachIndexed { i, chunk ->
             check()
-            report("Superclean: Claude is reading the captions", i * 100 / chunks.size, "Part ${i + 1} of ${chunks.size}")
+            report("Check 2 of 2: Claude is reading the captions", i * 100 / chunks.size, "Part ${i + 1} of ${chunks.size}")
             val answer = ask(system, listOf(ClaudeApi.Part.Text(Superclean.wordsAsk(chunk.map { it.text }))), 4000) ?: return@forEachIndexed
             for (mute in Superclean.readMutes(answer)) chunk.getOrNull(mute.line - 1)?.let { found += it to mute }
         }
