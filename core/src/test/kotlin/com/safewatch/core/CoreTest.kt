@@ -1092,3 +1092,76 @@ class RemovalListTest {
         assertEquals(62_000, flags.single().atMs)
     }
 }
+
+class HlsLocalTest {
+    private val master = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Español",LANGUAGE="es",DEFAULT=YES,URI="audio/es.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",URI="audio/en.m3u8"
+        #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="subs/en.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=14000000,RESOLUTION=3840x2160,CODECS="hvc1.2.4.L153,mp4a.40.2",AUDIO="aud"
+        v2160.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="aud",SUBTITLES="subs"
+        v1080.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="aud"
+        v480.m3u8
+    """.trimIndent()
+
+    @Test fun picksTheBestPictureUpTo1080pAndEnglishSound() {
+        val pick = HlsLocal.pick(master)!!
+        assertEquals("v1080.m3u8", pick.video)
+        assertEquals("audio/en.m3u8", pick.audio)
+    }
+
+    @Test fun theSavedMasterOffersOnlyWhatWasSaved() {
+        val local = HlsLocal.localMaster(HlsLocal.pick(master)!!, "video.m3u8", "sound.m3u8")
+        assertTrue(local.contains("URI=\"sound.m3u8\""))
+        assertTrue(local.contains("GROUP-ID=\"eden-sound\""))
+        assertTrue(local.contains("CODECS=\"avc1.640028,mp4a.40.2\""))
+        assertTrue(local.contains("AUDIO=\"eden-sound\""))
+        assertTrue(!local.contains("SUBTITLES"))
+        assertTrue(local.trimEnd().endsWith("video.m3u8"))
+        val noSound = HlsLocal.localMaster(HlsLocal.pick(master)!!, "video.m3u8", null)
+        assertTrue(!noSound.contains("AUDIO="))
+    }
+
+    @Test fun piecesAreNamedInOrderAndTheEndIsMarked() {
+        val media = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            https://cdn.example.com/seg-1.ts?token=abc
+            #EXTINF:6.0,
+            seg-2.jpg
+            #EXTINF:3.5,
+            seg-3.ts
+        """.trimIndent()
+        val local = HlsLocal.localize(media, "v")
+        assertEquals(listOf("v00000.ts", "v00001.ts", "v00002.ts"), local.pieces.map { it.name })
+        assertEquals("https://cdn.example.com/seg-1.ts?token=abc", local.pieces[0].uri)
+        assertTrue(local.playlist.contains("\nv00001.ts\n"))
+        assertTrue(local.playlist.trimEnd().endsWith("#EXT-X-ENDLIST"))
+    }
+
+    @Test fun byteRangesAndInitPiecesBecomePiecesOfTheirOwn() {
+        val media = """
+            #EXTM3U
+            #EXT-X-MAP:URI="main.mp4",BYTERANGE="800@0"
+            #EXTINF:4,
+            #EXT-X-BYTERANGE:1000@800
+            main.mp4
+            #EXTINF:4,
+            #EXT-X-BYTERANGE:1200
+            main.mp4
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val local = HlsLocal.localize(media, "a")
+        assertEquals(HlsLocal.Piece("ainit0.mp4", "main.mp4", 0, 800), local.pieces[0])
+        assertEquals(HlsLocal.Piece("a00001.mp4", "main.mp4", 800, 1000), local.pieces[1])
+        assertEquals(HlsLocal.Piece("a00002.mp4", "main.mp4", 1800, 1200), local.pieces[2])
+        assertTrue(!local.playlist.contains("BYTERANGE"))
+        assertTrue(local.playlist.contains("#EXT-X-MAP:URI=\"ainit0.mp4\""))
+        assertEquals(1, Regex("#EXT-X-ENDLIST").findAll(local.playlist).count())
+    }
+}

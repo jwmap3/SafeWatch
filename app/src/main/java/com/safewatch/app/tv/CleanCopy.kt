@@ -259,6 +259,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
     /** Runs every step. Call off the main thread. Returns the copy, or throws with a reason a person can read. */
     fun make(source: CleanSource): CleanCopyFile {
         val work = File(context.cacheDir, "clean-work").apply { mkdirs() }
+        Downloader.clearOld(context)
         work.listFiles()?.forEach { it.delete() }
         val superclean = source.superclean.isNotEmpty() && Prefs.claudeKey(context).isNotEmpty()
         // A one-tap Superclean looks up the title's Parents Guide while the video downloads.
@@ -401,82 +402,62 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
             }
             return into
         }
-        var url = address
-        repeat(5) {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.instanceFollowRedirects = false
-            c.connectTimeout = 15_000
-            c.readTimeout = 30_000
-            // Exactly as the site's player asked for it.
-            for ((k, v) in source.requestHeaders(script = false)) c.setRequestProperty(k, v)
-            CookieManager.getInstance().getCookie(url)?.let { c.setRequestProperty("Cookie", it) }
-            try {
-                val code = c.responseCode
-                if (code in 300..399) {
-                    url = URL(URL(url), c.getHeaderField("Location") ?: throw IOException("The site sent the download nowhere")).toString()
-                    return@repeat
-                }
-                if (code !in 200..299) throw IOException("The site refused the download ($code)")
-                val type = c.contentType.orEmpty().lowercase()
-                if (type.contains("mpegurl") || type.contains("dash+xml")) {
-                    // Not a file after all, but a stream's list of pieces.
-                    return fetchStream(source.copy(address = url, stream = if (type.contains("dash")) CleanSource.DASH else CleanSource.HLS), into)
-                }
-                if (type.startsWith("text/")) throw IOException("The link leads to a page, not a video file")
-                val total = c.contentLengthLong
-                var done = 0L
-                val speed = Speed()
-                c.inputStream.use { input ->
-                    into.outputStream().use { out ->
-                        val buffer = ByteArray(256 * 1024)
-                        while (true) {
-                            check()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            out.write(buffer, 0, n)
-                            done += n
-                            speed.add(n.toLong())
-                            val percent = if (total > 0) (done * 100 / total).toInt() else -1
-                            report("Downloading", percent, (if (total > 0) "${size(done)} of ${size(total)}" else size(done)) +
-                                speed.text { "${size(it)}/s" } + if (total > 0) speed.left(total - done) else "")
-                        }
-                    }
-                }
-                return into
-            } finally {
-                c.disconnect()
-            }
-        }
-        throw IOException("The download was sent elsewhere too many times")
+        // From the web: tried again when the connection drops, carrying on from where it got to.
+        val download = downloader(source)
+        val stream = download.wholeFile(into)
+        if (stream != null) return fetchStream(source.copy(address = stream.first, stream = stream.second), into)
+        download.finished()
+        return into
     }
+
+    private fun downloader(source: CleanSource) = Downloader(context, source, { cancelled }, ::report, ::size, ::duration)
 
     // ---- Getting a stream that comes in pieces ----
 
     /**
-     * Saves a website's stream as one file. The manifest is read first, and the stream is refused if
-     * its pieces are encrypted or it is live. The pieces are then gathered by the same player engine
-     * the app uses, signed in as the browser is, and written out as one ordinary video.
+     * Saves a website's stream as one file. The manifest is read first, and the stream is refused if its pieces
+     * are encrypted or it is live. An HLS stream's pieces are then saved one by one (see [Downloader]), each tried
+     * again if it fails, and joined into one ordinary video from the phone's own storage. A DASH stream is read by
+     * the player engine, which is told to keep trying through a slow or dropped connection.
      */
     private fun fetchStream(source: CleanSource, into: File): File {
         report("Checking the stream", -1)
-        val manifest = httpText(source.address, source)
+        val download = downloader(source)
+        val manifest = download.text(source.address)
         val kind = StreamInfo.kindOf(manifest) ?: throw IOException("The video's list of pieces could not be read")
-        val media = ArrayList<String>()
-        if (kind == StreamInfo.Kind.HLS && StreamInfo.hlsIsMaster(manifest)) {
-            // The best picture, and the sound if it comes separately: both are checked for locks.
-            StreamInfo.hlsVariants(manifest).firstOrNull()?.let { media += httpText(URL(URL(source.address), it).toString(), source) }
-            StreamInfo.hlsRenditions(manifest, "AUDIO").firstOrNull()?.let { media += httpText(URL(URL(source.address), it).toString(), source) }
-        }
-        StreamInfo.refusal(manifest, media)?.let { throw IOException(it) }
-        check()
-
-        val item = MediaItem.Builder().setUri(source.address)
-            .setMimeType(if (kind == StreamInfo.Kind.HLS) MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD)
-            .build()
         val output = File(into.parentFile, into.name + ".mp4")
-        export(Composition.Builder(EditedMediaItemSequence(listOf(EditedMediaItem.Builder(item).build()))).build(),
-            output, "Downloading the stream", loaderFor(source))
-        return output
+        val from = shareFrom
+        val to = shareTo
+        if (kind == StreamInfo.Kind.HLS) {
+            share(from, from + (to - from) * 85 / 100)
+            val local = download.hls(source.address, manifest)
+            check()
+            share(from + (to - from) * 85 / 100, to)
+            val item = MediaItem.Builder().setUri(Uri.fromFile(local)).setMimeType(MimeTypes.APPLICATION_M3U8).build()
+            export(Composition.Builder(EditedMediaItemSequence(listOf(EditedMediaItem.Builder(item).build()))).build(),
+                output, "Joining the pieces", null)
+            share(from, to)
+            download.finished()
+            return output
+        }
+
+        StreamInfo.refusal(manifest)?.let { throw IOException(it) }
+        check()
+        val item = MediaItem.Builder().setUri(source.address).setMimeType(MimeTypes.APPLICATION_MPD).build()
+        var attempt = 0
+        while (true) {
+            try {
+                export(Composition.Builder(EditedMediaItemSequence(listOf(EditedMediaItem.Builder(item).build()))).build(),
+                    output, "Downloading the stream", loaderFor(source))
+                return output
+            } catch (e: IOException) {
+                attempt++
+                if (e.message == "Stopped" || attempt >= 3) throw e
+                com.safewatch.app.data.FilterLog.add("copy: the stream download failed (${e.message}); starting it again, try ${attempt + 1} of 3")
+                report("Downloading the stream", -1, "The connection dropped. Starting again (try ${attempt + 1} of 3).")
+                Thread.sleep(5_000L * attempt)
+            }
+        }
     }
 
     /** Reads a stream's pieces the way the browser would: its cookies, and the headers the site's player sent. */
@@ -492,22 +473,9 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
             val cookie = try { CookieManager.getInstance().getCookie(spec.uri.toString()) } catch (e: Exception) { null }
             if (cookie.isNullOrEmpty()) spec else spec.withAdditionalHeaders(mapOf("Cookie" to cookie))
         }
+        // Each piece is tried many times before the download gives up on it.
         return ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).build(), Clock.DEFAULT,
-            DefaultMediaSourceFactory(withCookies))
-    }
-
-    private fun httpText(address: String, source: CleanSource): String {
-        val c = URL(address).openConnection() as HttpURLConnection
-        try {
-            c.connectTimeout = 15_000
-            c.readTimeout = 30_000
-            for ((k, v) in source.requestHeaders(script = true)) c.setRequestProperty(k, v)
-            CookieManager.getInstance().getCookie(address)?.let { c.setRequestProperty("Cookie", it) }
-            if (c.responseCode !in 200..299) throw IOException("The site refused the video (${c.responseCode})")
-            return c.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            c.disconnect()
-        }
+            DefaultMediaSourceFactory(withCookies).setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(15)))
     }
 
     private fun durationOf(file: File): Long {
@@ -630,7 +598,8 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                             .setRequestedVideoEncoderSettings(androidx.media3.transformer.VideoEncoderSettings.Builder().setBitrate(bitrate).build())
                             .setEnableFallback(true).build())
                     }
-                    .apply { if (loader != null) setAssetLoaderFactory(loader) }
+                    // Reading off the internet, a slow moment is not a failure: wait up to two minutes for the next piece.
+                    .apply { if (loader != null) setAssetLoaderFactory(loader).setMaxDelayBetweenMuxerSamplesMs(120_000) }
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) = done.countDown()
                         override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
