@@ -190,6 +190,8 @@ PY
   tap "Superclean";       shot 22-settings-superclean-top 2
   tap_scrolling "Claude API key"; sleep 2
   tap "CANCEL";           sleep 1
+  tap_scrolling "Test key"; shot 22-key-test 6
+  tap "CLOSE";            sleep 1
   shot 22-settings-superclean 1
   tap "What it takes out"; shot 22a-superclean-choices 2
   swipe_up; swipe_up;     shot 22b-superclean-choices-lower 2

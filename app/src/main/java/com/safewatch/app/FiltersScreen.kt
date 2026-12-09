@@ -591,6 +591,8 @@ class FiltersScreen(private val activity: MainActivity) {
             addView(Ui.row(ctx, "Claude API key", if (claudeKey.isEmpty()) "Not added" else if (builtIn) "Built in" else "Added") { editClaudeKey() })
             if (claudeKey.isNotEmpty()) {
                 addView(Ui.divider(ctx))
+                addView(Ui.row(ctx, "Test key", "Checks it in a few seconds") { testClaudeKey() })
+                addView(Ui.divider(ctx))
                 addView(Ui.row(ctx, "Model", chevron = false).apply {
                     val models = listOf(com.safewatch.core.ClaudeApi.SONNET to "Sonnet", com.safewatch.core.ClaudeApi.HAIKU to "Haiku")
                     addView(Ui.segmented(ctx, models.map { it.second }, models.indexOfFirst { it.first == claudeModel }.coerceAtLeast(0)) {
@@ -613,6 +615,31 @@ class FiltersScreen(private val activity: MainActivity) {
         if (claudeKey.isNotEmpty()) column.addView(Ui.caption(ctx,
             "About ${com.safewatch.app.tv.SupercleanRun.costText(3_600_000L, claudeModel)} an hour of video. " +
                 "Pictures and captions go only to Anthropic."))
+    }
+
+    /** Sends Claude one tiny question with the saved key and says plainly whether it works, and if not, why. */
+    private fun testClaudeKey() {
+        val dialog = AlertDialog.Builder(activity).setTitle("Testing the key…")
+            .setMessage("Asking Claude a tiny question. This costs a fraction of a cent.")
+            .setNegativeButton("Close", null).show()
+        val app = activity.applicationContext
+        Thread {
+            val started = System.currentTimeMillis()
+            val problem = try {
+                com.safewatch.app.tv.SupercleanRun.claude(app).test()
+            } catch (e: Exception) {
+                "The test could not run: ${e.message}"
+            }
+            val took = System.currentTimeMillis() - started
+            com.safewatch.app.data.FilterLog.add("Claude key test: " + (problem ?: "works (${took} ms)"))
+            activity.runOnUiThread {
+                if (activity.isDestroyed || !dialog.isShowing) return@runOnUiThread
+                dialog.setTitle(if (problem == null) "✓ Key works" else "Key not working")
+                dialog.setMessage(problem ?: ("Claude answered in ${String.format(java.util.Locale.US, "%.1f", took / 1000.0)} s " +
+                    "with ${if (Prefs.claudeModel(app) == com.safewatch.core.ClaudeApi.HAIKU) "Haiku" else "Sonnet"}. Superclean is ready to use."))
+                com.safewatch.app.ui.Sounds.play(app, if (problem == null) com.safewatch.app.ui.Sounds.DONE else com.safewatch.app.ui.Sounds.BACK)
+            }
+        }.start()
     }
 
     private fun keepText(days: Int) = when (days) {
@@ -700,6 +727,8 @@ class FiltersScreen(private val activity: MainActivity) {
         textDialog("Claude API key", Prefs.claudeKey(activity), "sk-ant-…", 1) {
             Prefs.setClaudeKey(activity, it)
             rebuild()
+            // A new key is tried at once, so a wrong or switched-off one is known before a movie is started.
+            if (Prefs.claudeKey(activity).isNotEmpty()) testClaudeKey()
         }
         if (first) {
             // No key yet: open Anthropic's page for making one; this box is waiting to paste it into on the way back.

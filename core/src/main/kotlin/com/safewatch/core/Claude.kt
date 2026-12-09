@@ -97,6 +97,17 @@ class ClaudeApi(
         }
     }
 
+    /**
+     * Sends Claude one tiny question to see that the key works. Null when it does; otherwise why not, in words a
+     * person can act on. Costs a fraction of a cent.
+     */
+    fun test(): String? = try {
+        ask("Answer with the single word OK.", listOf(Part.Text("Is this working?")), maxTokens = 5, timeoutMs = 30_000)
+        null
+    } catch (e: Failure) {
+        testProblem(e.status, e.message ?: "")
+    }
+
     private fun errorMessage(text: String): String = try {
         ((MiniJson.parse(text) as? Map<*, *>)?.get("error") as? Map<*, *>)?.get("message") as? String ?: text.take(200)
     } catch (e: IllegalArgumentException) {
@@ -107,6 +118,23 @@ class ClaudeApi(
         const val SONNET = "claude-sonnet-5-5"
         const val HAIKU = "claude-haiku-5-5"
         private const val MAX_CONTINUES = 3
+
+        /** What a failed key test means, for the viewer. */
+        fun testProblem(status: Int, message: String): String {
+            val m = message.lowercase()
+            return when {
+                status == 0 -> "Anthropic could not be reached. Check the phone's internet and try again."
+                status == 401 -> "Anthropic does not recognise this key. It may have been deleted, replaced, or switched off " +
+                    "after being shared. Make a new one at console.anthropic.com → API Keys and add it here."
+                m.contains("credit balance") || m.contains("billing") ->
+                    "The key works, but the Anthropic account has run out of credit. Add some at console.anthropic.com → Billing."
+                status == 403 -> "The key is recognised but not allowed to do this: $message"
+                status == 404 || m.contains("model") -> "The key works, but the chosen model is not available to it. Try the other model below."
+                status == 429 -> "The key works, but Anthropic says it is busy or a limit was reached. Try again in a minute."
+                status == 529 || status >= 500 -> "The key works, but Anthropic is overloaded right now. Try again in a few minutes."
+                else -> message
+            }
+        }
     }
 }
 
