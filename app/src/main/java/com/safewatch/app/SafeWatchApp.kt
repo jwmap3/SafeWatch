@@ -34,6 +34,8 @@ class SafeWatchApp : Application() {
     override fun onCreate() {
         super.onCreate()
         com.safewatch.app.ui.Look.load(this)
+        // A Superclean that was cut off when the app was last closed by the phone: say so.
+        try { checkInterrupted() } catch (e: Exception) { /* nothing to say */ }
         // If the app ever closes on an error, the error is kept, to show and copy the next time it opens.
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -53,4 +55,7 @@ class SafeWatchApp : Application() {
         }
         if (Prefs.settings(this).nudity != Strictness.OFF) ModelSetup.ensure(this)
     }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun checkInterrupted() = com.safewatch.app.tv.Interrupted.checkOnStart(this)
 }

@@ -33,7 +33,21 @@ import java.util.concurrent.Executors
 
 /** What the TV work is doing, for the TV screen to show. Changes are announced on the main thread. */
 object TvState {
-    data class Job(val title: String, val step: String, val percent: Int, val error: String? = null, val made: CleanCopyFile? = null)
+    data class Job(
+        val title: String,
+        val step: String,
+        val percent: Int,
+        val error: String? = null,
+        val made: CleanCopyFile? = null,
+        /** How fast this step is going, such as "312 MB of 1.4 GB · 4.2 MB/s" or "about 3 min left". */
+        val detail: String = "",
+        val startedAt: Long = 0,
+        /** When the work last moved on, to tell working from stuck. */
+        val movedAt: Long = 0,
+    )
+
+    /** How long without any progress before the viewer is told it may be stuck. */
+    const val STALL_MS = 3 * 60_000L
 
     @Volatile var job: Job? = null
     /** Whether the background work has answered since the last time something was asked of it. */
@@ -134,16 +148,24 @@ class TvService : Service() {
             TvState.changed()
             return
         }
-        val maker = CleanCopy(applicationContext) { step, percent ->
-            TvState.job = TvState.Job(source.title, step, percent)
+        val started = System.currentTimeMillis()
+        val maker = CleanCopy(applicationContext) { step, percent, detail ->
+            val was = TvState.job
+            val moved = was == null || was.step != step || was.percent != percent || was.detail != detail
+            TvState.job = TvState.Job(source.title, step, percent, detail = detail, startedAt = started,
+                movedAt = if (moved) System.currentTimeMillis() else was?.movedAt ?: started)
             TvState.changed()
             refresh()
         }
         making = maker
-        TvState.job = TvState.Job(source.title, "Starting", -1)
+        TvState.job = TvState.Job(source.title, "Starting", -1, startedAt = started, movedAt = started)
         TvState.changed()
+        // Written down, so that if Android ends the app part way, the viewer is told when it next opens.
+        Interrupted.started(applicationContext, source, replaces)
         hold()
         refresh()
+        ui.removeCallbacks(stallCheck)
+        ui.postDelayed(stallCheck, 30_000)
         FilterLog.add("clean copy started: ${source.title}")
         worker.execute {
             val result = try {
@@ -160,11 +182,16 @@ class TvService : Service() {
                 Log.i("SafeWatch", "clean copy failed", e)
                 FilterLog.add("clean copy not made: ${e.message}")
                 Log.i("SafeWatch", "clean copy not made: ${e.message}")
-                if (e.message != "Stopped") TvState.rememberFailure(applicationContext, source.title, e.message ?: "Something went wrong")
+                if (e.message != "Stopped") {
+                    TvState.rememberFailure(applicationContext, source.title, e.message ?: "Something went wrong")
+                    Interrupted.tell(applicationContext, source.title, e.message ?: "Something went wrong", source, replaces)
+                }
                 TvState.Job(source.title, "Not made", -1, error = e.message ?: "Something went wrong")
             }
+            Interrupted.finished(applicationContext)
             ui.post {
                 making = null
+                ui.removeCallbacks(stallCheck)
                 TvState.job = result
                 TvState.changed()
                 refresh()
@@ -496,8 +523,10 @@ class TvService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         val title = TvState.job?.title ?: "Video"
         making?.cancelled = true
-        TvState.rememberFailure(applicationContext, title, "Android's daily allowance for working in the background ran out " +
-            "before the copy was finished. Try again later, with edenOS open.")
+        val why = "Android's daily allowance for working in the background ran out before the copy was finished. " +
+            "Try again later, with edenOS open."
+        TvState.rememberFailure(applicationContext, title, why)
+        Interrupted.tellSaved(applicationContext, why)
         Log.i("SafeWatch", "background time ran out")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -518,10 +547,18 @@ class TvService : Service() {
 
     private fun refresh() {
         if (making == null && server == null && proxy == null && remote == null) return
+        val job = TvState.job
+        val stalled = job != null && making != null && job.movedAt > 0 && System.currentTimeMillis() - job.movedAt > TvState.STALL_MS
         val text = when {
             server != null || proxy != null -> (if (TvState.paused) "Paused on " else "Playing on ") + (TvState.playingOn?.name ?: "TV")
             making == null && remote != null -> TvState.youtubeStatus
-            else -> TvState.job?.let { it.step + if (it.percent >= 0) " ${it.percent}%" else "" } ?: "Working"
+            else -> job?.let { it.step + if (it.percent >= 0) " ${it.percent}%" else "" } ?: "Working"
+        }
+        // Under the step: how fast it is going, or a warning that nothing has moved for a while.
+        val more = when {
+            server != null || proxy != null || making == null -> ""
+            stalled -> "No progress for ${(System.currentTimeMillis() - job!!.movedAt) / 60_000} min. Still trying."
+            else -> job?.detail.orEmpty()
         }
         val title = when {
             server != null || proxy != null -> TvState.playingTitle ?: "edenOS"
@@ -531,7 +568,8 @@ class TvService : Service() {
         val builder = Notification.Builder(this, channel(this))
             .setSmallIcon(R.drawable.ic_cast)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(if (more.isEmpty()) text else "$text · $more")
+            .setStyle(Notification.BigTextStyle().bigText(if (more.isEmpty()) text else "$text\n$more"))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, TvActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
@@ -566,8 +604,19 @@ class TvService : Service() {
             val why = "Android would not let edenOS keep working in the background (${refused?.message ?: "no reason given"}). " +
                 "Open edenOS and try again; if it keeps happening, restart the phone."
             TvState.rememberFailure(applicationContext, TvState.job?.title ?: "Video", why)
+            Interrupted.tellSaved(applicationContext, why)
             TvState.job = TvState.Job(TvState.job?.title ?: "Video", "Not made", -1, error = why)
             TvState.changed()
+        }
+    }
+
+    /** Every half minute while a copy is made: redraws the notification, so a stall is said there too. */
+    private val stallCheck = object : Runnable {
+        override fun run() {
+            if (making == null) return
+            refresh()
+            TvState.changed()
+            ui.postDelayed(this, 30_000)
         }
     }
 
@@ -644,6 +693,10 @@ class TvService : Service() {
         fun prepare(ctx: Context, source: CleanSource, replaces: String? = null) =
             start(ctx, Intent(ctx, TvService::class.java).setAction(ACTION_PREPARE).putExtra(EXTRA_SOURCE, source.toJson())
                 .putExtra(EXTRA_REPLACES, replaces))
+
+        /** What starts making a copy again from what was saved about it, for the "Try again" button on a notice. */
+        internal fun retryIntent(ctx: Context, sourceJson: String, replaces: String?): Intent =
+            Intent(ctx, TvService::class.java).setAction(ACTION_PREPARE).putExtra(EXTRA_SOURCE, sourceJson).putExtra(EXTRA_REPLACES, replaces)
 
         fun cancel(ctx: Context) = ctx.startService(Intent(ctx, TvService::class.java).setAction(ACTION_CANCEL))
 

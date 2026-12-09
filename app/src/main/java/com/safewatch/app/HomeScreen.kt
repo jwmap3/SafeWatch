@@ -29,7 +29,39 @@ class HomeScreen(private val activity: MainActivity) {
     private val column: LinearLayout
     /** Your Scrubbed Movies: Supercleans and clean copies being made, waiting, and ready. Updated as they go. */
     private val scrubbed = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    private val onTvChange: () -> Unit = { if (!activity.isDestroyed) showScrubbed() }
+    private val onTvChange: () -> Unit = { if (!activity.isDestroyed) updateScrubbed() }
+
+    /** The tile for the copy being made, kept so its progress can move on without redrawing the shelf. */
+    private class MakingTile(val title: String, val badge: TextView, val under: TextView?, val bar: android.widget.ProgressBar?)
+    private var makingTile: MakingTile? = null
+    private var shelfKey = ""
+
+    /** What decides the shelf's tiles, apart from how far the copy being made has got. */
+    private fun shelfKey(): String {
+        val tv = com.safewatch.app.tv.TvState
+        val job = tv.job
+        return listOf(job?.title, job?.made != null, job?.error, tv.queued.joinToString("|"), tv.lastFailure(activity)?.first).joinToString("·")
+    }
+
+    private fun updateScrubbed() {
+        val job = com.safewatch.app.tv.TvState.job
+        val tile = makingTile
+        if (job != null && tile != null && job.made == null && job.error == null && job.title == tile.title && shelfKey() == shelfKey) {
+            tile.badge.text = if (job.percent >= 0) "${job.percent}%" else "Starting"
+            tile.under?.text = makingLine(job)
+            tile.bar?.let { it.isIndeterminate = job.percent < 0; if (job.percent >= 0) it.progress = job.percent }
+        } else showScrubbed()
+    }
+
+    /** "Picture 140 of 900 · 3.1 a second", or the step when there is nothing more to say. */
+    private fun makingLine(job: com.safewatch.app.tv.TvState.Job): String {
+        val stuck = job.movedAt > 0 && System.currentTimeMillis() - job.movedAt >= com.safewatch.app.tv.TvState.STALL_MS
+        return when {
+            stuck -> "No progress for a while"
+            job.detail.isNotBlank() -> job.detail
+            else -> job.step
+        }
+    }
     val view: View
     private var shown: List<Shelf>? = null
     private var shownFor = ""
@@ -71,6 +103,8 @@ class HomeScreen(private val activity: MainActivity) {
     private fun showScrubbed() {
         val ctx = activity
         scrubbed.removeAllViews()
+        makingTile = null
+        shelfKey = shelfKey()
         val tv = com.safewatch.app.tv.TvState
         val job = tv.job
         val making = job?.takeIf { it.made == null && it.error == null }
@@ -87,12 +121,15 @@ class HomeScreen(private val activity: MainActivity) {
             background = Ui.rounded(colour, Ui.dp(ctx, 6).toFloat())
             setPadding(Ui.dp(ctx, 6), Ui.dp(ctx, 2), Ui.dp(ctx, 6), Ui.dp(ctx, 2))
         }
-        fun tile(title: String, status: String, colour: Int, under: String?, progress: Int? = null, thumb: String? = null, onClick: () -> Unit) {
+        fun tile(title: String, status: String, colour: Int, under: String?, progress: Int? = null, thumb: String? = null, onClick: () -> Unit): MakingTile {
             val poster = Ui.poster(ctx, title, thumb, 118, onClick)
-            poster.addView(badge(status, colour), FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            val badgeView = badge(status, colour)
+            var underView: TextView? = null
+            var barView: android.widget.ProgressBar? = null
+            poster.addView(badgeView, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
                 leftMargin = Ui.dp(ctx, 6); topMargin = Ui.dp(ctx, 6)
             })
-            if (progress != null) poster.addView(android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+            if (progress != null) poster.addView(android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).also { barView = it }.apply {
                 isIndeterminate = progress < 0
                 max = 100
                 this.progress = progress.coerceAtLeast(0)
@@ -104,7 +141,7 @@ class HomeScreen(private val activity: MainActivity) {
             strip.addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(poster)
-                if (under != null) addView(TextView(ctx).apply {
+                if (under != null) addView(TextView(ctx).also { underView = it }.apply {
                     text = under
                     textSize = 11f
                     maxLines = 2
@@ -113,14 +150,14 @@ class HomeScreen(private val activity: MainActivity) {
                     setPadding(0, Ui.dp(ctx, 4), 0, 0)
                 }, LinearLayout.LayoutParams(Ui.dp(ctx, 118), -2))
             }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = Ui.dp(ctx, 10) })
+            return MakingTile(title, badgeView, underView, barView)
         }
 
         val accent = Ui.color(ctx, R.color.accent)
         if (making != null) {
-            tile(making.title, if (making.percent >= 0) "${making.percent}%" else "Starting", accent, making.step, making.percent) {
-                android.app.AlertDialog.Builder(ctx).setTitle(making.title).setMessage(making.step + if (making.percent >= 0) "  ${making.percent}%" else "")
-                    .setPositiveButton("Keep going", null)
-                    .setNegativeButton("Stop") { _, _ -> com.safewatch.app.tv.TvService.cancel(ctx) }.show()
+            // Tapping opens the TV screen, where the speed and how long since it last moved on are shown live.
+            makingTile = tile(making.title, if (making.percent >= 0) "${making.percent}%" else "Starting", accent, makingLine(making), making.percent) {
+                ctx.startActivity(android.content.Intent(ctx, com.safewatch.app.tv.TvActivity::class.java))
             }
         }
         for (title in tv.queued) {

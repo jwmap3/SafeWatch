@@ -31,7 +31,7 @@ class SupercleanRun(
     private val context: Context,
     private val settings: FilterSettings,
     private val wishes: Superclean.Wishes,
-    private val report: (step: String, percent: Int) -> Unit,
+    private val report: (step: String, percent: Int, detail: String) -> Unit,
     private val check: () -> Unit,
 ) {
     /** What Claude found; [finished] is false when it stopped part way (the key was refused). */
@@ -77,20 +77,28 @@ class SupercleanRun(
             retriever.setDataSource(video.absolutePath)
             val pending = ArrayList<java.util.concurrent.Future<List<Superclean.Flag>>>()
             var made = 0
+            val started = android.os.SystemClock.elapsedRealtime()
+            val answered = java.util.concurrent.atomic.AtomicInteger(0)
             for (batch in batches) {
                 val images = batch.map { sheet ->
                     check()
                     made += sheet.size
-                    report("Superclean: getting pictures ready for Claude", (made * 100L / times.size).toInt())
+                    val spent = (android.os.SystemClock.elapsedRealtime() - started).coerceAtLeast(1)
+                    val rate = made * 1000.0 / spent
+                    report("Superclean: getting pictures ready for Claude", (made * 100L / times.size).toInt(),
+                        "Picture ${"%,d".format(made)} of ${"%,d".format(times.size)}" +
+                            (if (spent > 2000) " · ${"%.0f".format(rate)} a second" else "") +
+                            " · Claude has answered ${answered.get()} of ${batches.size}")
                     sheetOf(retriever, sheet)
                 }
-                pending += pool.submit(Callable { askAboutPictures(system, images) })
+                pending += pool.submit(Callable { askAboutPictures(system, images).also { answered.incrementAndGet() } })
                 // Answers are collected as they come, so pictures are never held for long.
                 while (pending.size > 3) flags += pending.removeAt(0).get()
                 if (keyRefused) break
             }
             pending.forEachIndexed { i, f ->
-                report("Superclean: Claude is looking at the pictures", 90 + i * 10 / maxOf(1, pending.size))
+                report("Superclean: Claude is looking at the pictures", 90 + i * 10 / maxOf(1, pending.size),
+                    "Claude has answered ${answered.get()} of ${batches.size}")
                 flags += f.get()
             }
         } finally {
@@ -156,7 +164,7 @@ class SupercleanRun(
         val system = Superclean.wordsSystem(wishes)
         chunks.forEachIndexed { i, chunk ->
             check()
-            report("Superclean: Claude is reading the captions", i * 100 / chunks.size)
+            report("Superclean: Claude is reading the captions", i * 100 / chunks.size, "Part ${i + 1} of ${chunks.size}")
             val answer = ask(system, listOf(ClaudeApi.Part.Text(Superclean.wordsAsk(chunk.map { it.text }))), 4000) ?: return@forEachIndexed
             for (mute in Superclean.readMutes(answer)) chunk.getOrNull(mute.line - 1)?.let { found += it to mute }
         }

@@ -267,12 +267,16 @@ class FiltersScreen(private val activity: MainActivity) {
             column.addView(Ui.card(ctx).apply {
                 addView(Ui.switchRow(ctx, "Look ahead", Prefs.lookAhead(ctx)) { Prefs.setLookAhead(ctx, it) })
                 addView(Ui.divider(ctx))
+                addView(Ui.switchRow(ctx, "Pictures on web pages", Prefs.checkPictures(ctx)) { Prefs.setCheckPictures(ctx, it) })
+                addView(Ui.divider(ctx))
                 addView(Ui.row(ctx, "Test the blur", chevron = false) {
                     Prefs.startBlurTest(ctx)
                     Ui.toast(ctx, "For two minutes, faces are blurred too. Play any video with people in it.")
                 })
             })
-            column.addView(Ui.caption(ctx, "Look ahead blurs a scene just before it starts. It uses about twice the data."))
+            column.addView(Ui.caption(ctx, "Look ahead blurs a scene just before it starts. It uses about twice the data. " +
+                "Pictures on web pages are blurred in the browser until they are checked, then shown if they are fine." +
+                if (settings.nudity != Strictness.HIGH) " Swimwear and underwear are only hidden at High." else ""))
         }
         if (!installed) column.addView(Ui.caption(ctx, "Detection downloads once, about 11 MB."))
     }

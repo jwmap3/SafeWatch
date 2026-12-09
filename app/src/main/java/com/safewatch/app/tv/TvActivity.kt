@@ -35,7 +35,7 @@ class TvActivity : AppCompatActivity() {
 
     private lateinit var column: LinearLayout
     private lateinit var body: LinearLayout
-    private val listener: () -> Unit = { if (!isDestroyed) show() }
+    private val listener: () -> Unit = { if (!isDestroyed) update() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,14 +58,76 @@ class TvActivity : AppCompatActivity() {
         CleanCopy.deleteOld(this)
         TvState.listeners += listener
         show()
+        body.removeCallbacks(ticker)
+        body.postDelayed(ticker, 1000)
     }
 
     override fun onPause() {
+        body.removeCallbacks(ticker)
         TvState.listeners -= listener
         super.onPause()
     }
 
+    /** The parts of the "Making a clean copy" card that change as it goes, so they update without redrawing the screen. */
+    private inner class LiveJob(val step: TextView, val detail: TextView, val bar: ProgressBar, val age: TextView) {
+        var title = ""
+        fun fill(job: TvState.Job) {
+            title = job.title
+            step.text = job.step + if (job.percent >= 0) "  ${job.percent}%" else ""
+            detail.text = job.detail
+            detail.visibility = if (job.detail.isBlank()) View.GONE else View.VISIBLE
+            bar.isIndeterminate = job.percent < 0
+            // Grows smoothly between whole percents rather than jumping.
+            if (job.percent >= 0) bar.setProgress(job.percent * 10, !com.safewatch.app.ui.Look.calm)
+            tick(job)
+        }
+
+        /** How long it has been going, and how long since it last moved on: amber once it seems stuck. */
+        fun tick(job: TvState.Job) {
+            val now = System.currentTimeMillis()
+            val running = if (job.startedAt > 0) "Going for ${clock(now - job.startedAt)}" else ""
+            val still = if (job.movedAt > 0) now - job.movedAt else 0
+            val moved = when {
+                job.movedAt <= 0 -> ""
+                still < 5_000 -> "moving now"
+                still < TvState.STALL_MS -> "last moved ${clock(still)} ago"
+                else -> "no progress for ${clock(still)}. It may be stuck: it keeps trying, or tap Stop and try again."
+            }
+            age.text = listOf(running, moved).filter { it.isNotEmpty() }.joinToString(" · ")
+            age.setTextColor(if (still >= TvState.STALL_MS) 0xFFE0A030.toInt() else Ui.color(age.context, R.color.text_secondary))
+            age.visibility = if (age.text.isEmpty()) View.GONE else View.VISIBLE
+        }
+    }
+
+    private var liveJob: LiveJob? = null
+    private val ticker = object : Runnable {
+        override fun run() {
+            val job = TvState.job
+            val live = liveJob
+            if (job != null && live != null && job.error == null && job.made == null) live.tick(job)
+            body.postDelayed(this, 1000)
+        }
+    }
+
+    /** When only the copy's progress has moved on, update the card in place; otherwise draw the screen again. */
+    private fun update() {
+        val job = TvState.job
+        val live = liveJob
+        if (job != null && live != null && job.error == null && job.made == null && job.title == live.title && live.step.isAttachedToWindow) live.fill(job)
+        else show()
+    }
+
+    private fun clock(ms: Long): String {
+        val s = ms / 1000
+        return when {
+            s < 60 -> "${s}s"
+            s < 3600 -> "${s / 60}m ${s % 60}s"
+            else -> "${s / 3600}h ${(s % 3600) / 60}m"
+        }
+    }
+
     private fun show() {
+        liveJob = null
         body.removeAllViews()
         showYouTube()
         val playing = TvState.playingOn
@@ -87,18 +149,29 @@ class TvActivity : AppCompatActivity() {
                 addView(Ui.row(this@TvActivity, job.title, chevron = false))
                 addView(Ui.divider(this@TvActivity))
                 if (job.error == null) {
-                    addView(TextView(context).apply {
-                        text = job.step + if (job.percent >= 0) "  ${job.percent}%" else ""
-                        textSize = 15f
-                        setTextColor(Ui.color(context, R.color.text_secondary))
-                        setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), Ui.dp(context, 4))
-                    })
-                    addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-                        isIndeterminate = job.percent < 0
-                        max = 100
-                        progress = job.percent.coerceAtLeast(0)
-                        setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), Ui.dp(context, 10))
-                    })
+                    val live = LiveJob(
+                        step = TextView(context).apply {
+                            textSize = 15f
+                            setTextColor(Ui.color(context, R.color.text))
+                            setPadding(Ui.dp(context, 16), Ui.dp(context, 10), Ui.dp(context, 16), 0)
+                        },
+                        detail = TextView(context).apply {
+                            textSize = 14f
+                            setTextColor(Ui.color(context, R.color.text_secondary))
+                            setPadding(Ui.dp(context, 16), Ui.dp(context, 2), Ui.dp(context, 16), Ui.dp(context, 4))
+                        },
+                        bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                            max = 1000
+                            setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), 0)
+                        },
+                        age = TextView(context).apply {
+                            textSize = 13f
+                            setPadding(Ui.dp(context, 16), Ui.dp(context, 2), Ui.dp(context, 16), Ui.dp(context, 10))
+                        },
+                    )
+                    addView(live.step); addView(live.detail); addView(live.bar); addView(live.age)
+                    liveJob = live
+                    live.fill(job)
                     addView(Ui.divider(this@TvActivity))
                     addView(Ui.row(this@TvActivity, "Stop making it", chevron = false) { TvService.cancel(this@TvActivity) })
                 } else {
@@ -112,7 +185,7 @@ class TvActivity : AppCompatActivity() {
                     addView(Ui.row(this@TvActivity, "Dismiss", chevron = false) { TvState.job = null; show() })
                 }
             })
-            if (job.error == null) body.addView(Ui.caption(this, "Keeps going with the screen off."))
+            if (job.error == null) body.addView(Ui.caption(this, "Keeps going with the screen off. If it stops part way, a notice tells you and lets you start it again."))
         }
 
         val copies = CleanCopy.all(this)

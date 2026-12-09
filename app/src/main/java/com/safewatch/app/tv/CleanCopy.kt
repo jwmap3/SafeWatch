@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.webkit.CookieManager
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -146,7 +147,7 @@ data class CleanCopyFile(val file: File, val title: String, val summary: String,
  * included. All of it happens on the phone.
  */
 @UnstableApi
-class CleanCopy(private val context: Context, private val tell: (step: String, percent: Int) -> Unit) {
+class CleanCopy(private val context: Context, private val tell: (step: String, percent: Int, detail: String) -> Unit) {
     @Volatile var cancelled = false
 
     // Each step reports its own 0 to 100; the viewer sees one bar for the whole copy, each step taking its share.
@@ -159,14 +160,94 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
     }
 
     private var lastStep = ""
+    private var stepStartedAt = 0L
+    private var stepStartPercent = 0
+    private var toldAt = 0L
+    private var toldPercent = -2
 
-    private fun report(step: String, percent: Int) {
-        if (step != lastStep) { lastStep = step; com.safewatch.app.data.FilterLog.add("copy: $step") }
-        reportShare(step, percent)
+    /**
+     * Says how far along a step is: [percent] of the step (or -1 when it cannot tell), and [detail], how fast it
+     * is going. Without a detail of its own, the time left in the step is worked out from how fast it has moved.
+     * Told at most twice a second, so the screens are not redrawn for every piece of a download.
+     */
+    private fun report(step: String, percent: Int, detail: String = "") {
+        val now = SystemClock.elapsedRealtime()
+        val newStep = step != lastStep
+        if (newStep) {
+            lastStep = step
+            stepStartedAt = now
+            stepStartPercent = percent.coerceAtLeast(0)
+            com.safewatch.app.data.FilterLog.add("copy: $step")
+        }
+        if (!newStep && percent == toldPercent && now - toldAt < 500) return
+        if (!newStep && percent != toldPercent && now - toldAt < 500 && percent in 1..99) return
+        toldAt = now
+        toldPercent = percent
+        val shown = detail.ifEmpty { timeLeft(percent, now) }
+        tell(step, if (percent < 0) -1 else shareFrom + (shareTo - shareFrom) * percent.coerceIn(0, 100) / 100, shown)
     }
 
-    private fun reportShare(step: String, percent: Int) =
-        tell(step, if (percent < 0) -1 else shareFrom + (shareTo - shareFrom) * percent.coerceIn(0, 100) / 100)
+    /** "about 4 min left" for this step, once it has run long enough to tell. */
+    private fun timeLeft(percent: Int, now: Long): String {
+        val moved = percent - stepStartPercent
+        val spent = now - stepStartedAt
+        if (percent !in 1..99 || moved <= 0 || spent < 8_000) return ""
+        return "about " + duration(spent * (100 - percent) / moved) + " left"
+    }
+
+    /** How fast something is going, over the last few seconds, so a pause shows at once. */
+    private inner class Speed {
+        private val marks = ArrayDeque<Pair<Long, Long>>()
+        private var total = 0L
+
+        fun add(amount: Long) {
+            val now = SystemClock.elapsedRealtime()
+            total += amount
+            marks.addLast(now to total)
+            while (marks.size > 2 && now - marks.first().first > 4000) marks.removeFirst()
+        }
+
+        /** Units a second, or -1 before there is enough to tell. */
+        fun perSecond(): Long {
+            if (marks.size < 2) return -1
+            val (t0, n0) = marks.first()
+            val (t1, n1) = marks.last()
+            val dt = SystemClock.elapsedRealtime() - t0
+            if (t1 - t0 < 700 || dt <= 0) return -1
+            return (n1 - n0) * 1000 / dt
+        }
+
+        /** " · " and the speed as [show] writes it, or nothing yet. */
+        fun text(show: (Long) -> String): String = perSecond().let { if (it < 0) "" else " · " + show(it) }
+
+        /** " · about 3 min left" for [remaining] more units at this speed. */
+        fun left(remaining: Long): String {
+            val rate = perSecond()
+            if (rate <= 0 || remaining <= 0) return ""
+            return " · about " + duration(remaining * 1000 / rate) + " left"
+        }
+    }
+
+    private fun timeLeftOf(percent: Int, spentMs: Long): String =
+        if (percent !in 1..99 || spentMs < 8000) "" else "about " + duration(spentMs * (100 - percent) / percent) + " left"
+
+    /** 5 s, 4 min, 1 h 12 min. */
+    private fun duration(ms: Long): String {
+        val s = ms / 1000
+        return when {
+            s < 60 -> "${maxOf(1, s)} s"
+            s < 3600 -> "${(s + 30) / 60} min"
+            else -> "${s / 3600} h ${(s % 3600 + 30) / 60} min"
+        }
+    }
+
+    private fun size(bytes: Long): String = when {
+        bytes >= 1L shl 30 -> String.format(java.util.Locale.US, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
+        bytes >= 1L shl 20 -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024))
+        else -> "${bytes / 1024} KB"
+    }
+
+    private fun count(n: Long): String = String.format(java.util.Locale.US, "%,d", n)
 
     /** What the nudity detector's levels mean, in the list of what was taken out. */
     private fun nudityName(level: Int) = when (level) {
@@ -249,7 +330,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                     }
                 }
                 share(35, 75)
-                val found = SupercleanRun(context, settings, wishes, { step, percent -> report(step, percent) }, ::check).run(input, durationMs, cues)
+                val found = SupercleanRun(context, settings, wishes, { step, percent, detail -> report(step, percent, detail) }, ::check).run(input, durationMs, cues)
                 tags += found.tags
                 removals += found.removals
                 notes += found.note
@@ -300,8 +381,23 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         if (source.stream.isNotEmpty()) return fetchStream(source, into)
         if (address.startsWith("content:") || address.startsWith("file:")) {
             report("Copying the video", 0)
+            val total = try { context.contentResolver.openFileDescriptor(Uri.parse(address), "r")?.use { it.statSize } ?: -1L } catch (e: Exception) { -1L }
+            val speed = Speed()
+            var done = 0L
             context.contentResolver.openInputStream(Uri.parse(address))!!.use { input ->
-                into.outputStream().use { input.copyTo(it, 256 * 1024) }
+                into.outputStream().use { out ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        check()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        done += n
+                        speed.add(n.toLong())
+                        report("Copying the video", if (total > 0) (done * 100 / total).toInt() else -1,
+                            (if (total > 0) "${size(done)} of ${size(total)}" else size(done)) + speed.text { "${size(it)}/s" })
+                    }
+                }
             }
             return into
         }
@@ -329,7 +425,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                 if (type.startsWith("text/")) throw IOException("The link leads to a page, not a video file")
                 val total = c.contentLengthLong
                 var done = 0L
-                var lastShown = -1
+                val speed = Speed()
                 c.inputStream.use { input ->
                     into.outputStream().use { out ->
                         val buffer = ByteArray(256 * 1024)
@@ -339,11 +435,10 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                             if (n < 0) break
                             out.write(buffer, 0, n)
                             done += n
+                            speed.add(n.toLong())
                             val percent = if (total > 0) (done * 100 / total).toInt() else -1
-                            if (percent != lastShown) {
-                                lastShown = percent
-                                report("Downloading" + if (total <= 0) " (${done / (1024 * 1024)} MB)" else "", percent)
-                            }
+                            report("Downloading", percent, (if (total > 0) "${size(done)} of ${size(total)}" else size(done)) +
+                                speed.text { "${size(it)}/s" } + if (total > 0) speed.left(total - done) else "")
                         }
                     }
                 }
@@ -443,13 +538,19 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         try {
             retriever.setDataSource(file.absolutePath)
             var t = 0L
+            val speed = Speed()
+            val pictures = (durationMs + step - 1) / step
+            var looked = 0L
             while (t < durationMs) {
                 check()
                 val frame: Bitmap? = try {
                     retriever.getScaledFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST, size, size)
                 } catch (e: Exception) { null }
                 if (frame != null) samples += t to (try { detector.maxLevel(frame, testing) } catch (e: Exception) { 0 })
-                report("Checking the pictures for nudity", (t * 100 / durationMs).toInt())
+                looked++
+                speed.add(1)
+                report("Checking the pictures for nudity", (t * 100 / durationMs).toInt(),
+                    "Picture ${count(looked)} of ${count(pictures)}" + speed.text { "${it} a second" } + speed.left(pictures - looked))
                 t += step
             }
         } finally {
@@ -508,12 +609,13 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
             val audio = if (plan.mute.isEmpty()) emptyList() else listOf(SilenceProcessor(plan, piece.first))
             EditedMediaItem.Builder(item).setEffects(Effects(audio, video)).build()
         }
-        export(Composition.Builder(EditedMediaItemSequence(pieces)).build(), output, "Making the clean copy", null)
+        export(Composition.Builder(EditedMediaItemSequence(pieces)).build(), output, "Making the clean copy", null, plan.keep.sumOf { it.last - it.first })
     }
 
     /** Writes [composition] to [output] as an MP4 any TV plays, reporting progress as [step]. */
-    private fun export(composition: Composition, output: File, step: String, loader: AssetLoader.Factory?) {
+    private fun export(composition: Composition, output: File, step: String, loader: AssetLoader.Factory?, mediaMs: Long = 0) {
         report(step, 0)
+        val writeStartedAt = SystemClock.elapsedRealtime()
         val done = CountDownLatch(1)
         val failure = AtomicReference<Exception?>(null)
         val main = Handler(Looper.getMainLooper())
@@ -549,7 +651,13 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                             done.countDown()
                             return
                         }
-                        if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) report(step, holder.progress)
+                        if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            // How fast the video is being written, against how long it plays.
+                            val spent = SystemClock.elapsedRealtime() - writeStartedAt
+                            val pace = if (mediaMs > 0 && holder.progress > 0 && spent > 3000) mediaMs * holder.progress / 100.0 / spent else 0.0
+                            report(step, holder.progress, (if (pace > 0) String.format(java.util.Locale.US, "%.1f× as fast as it plays", pace) else "")
+                                .let { p -> val left = timeLeftOf(holder.progress, spent); if (left.isEmpty()) p else if (p.isEmpty()) left else "$p · $left" })
+                        }
                         main.postDelayed(this, 1000)
                     }
                 }

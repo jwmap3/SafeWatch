@@ -595,6 +595,9 @@
       S.showCaptions = c.showCaptions !== false;
       S.strict = !!c.strict;
       S.tags = c.tags || [];
+      // The nudity settings may have changed too, so every picture is asked about again.
+      S.pictures = !!c.pictures;
+      pics = {};
       // Word settings may have changed, so every caption line is checked again from scratch.
       states = new WeakMap();
       blocks = new WeakMap();
@@ -992,10 +995,160 @@
     try { B.captionState(kind, lines); } catch (e) { /* ignore */ }
   }
 
+  // ---- Pictures on the page ----
+  // With "Pictures on web pages" on (and nudity detection set up), each sizeable picture is blurred as it appears
+  // and the app is asked about it. The app checks it on the phone with the same detector used for videos. It is
+  // shown again once the app says it is fine, and stays blurred if it has nudity the viewer's settings hide.
+  var PIC_MIN = 72;           // pictures smaller than this in the file are icons and left alone
+  var pics = {};              // the app's answer for each picture: 'ok', 'hide' or 'wait'
+  var picOf = new WeakMap();  // for each <img>: whether it is blurred, its own filter before, and its key
+  var picObserver = null;
+
+  function hashOf(text) {
+    var h = 5381;
+    for (var i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+  }
+
+  function heldFor(img) {
+    var held = picOf.get(img);
+    if (!held) { held = { blurred: false, filter: '', prio: '', src: '', key: '', data: '' }; picOf.set(img, held); }
+    return held;
+  }
+
+  // The key the app knows a picture by: its address, or for a picture held in the page itself, a short fingerprint.
+  function picKey(img) {
+    var src = img.currentSrc || img.src || '';
+    if (!src) return '';
+    var held = heldFor(img);
+    if (held.src !== src) {
+      held.src = src;
+      held.data = '';
+      held.key = /^data:/.test(src) ? (src.length > 3000000 ? '' : 'data:' + src.length + ':' + hashOf(src)) : src;
+    }
+    return held.key;
+  }
+
+  // What the app should look at: the address itself, or for a picture made in the page, its pixels.
+  function picAddress(img, key) {
+    var held = heldFor(img);
+    if (/^https?:/.test(key)) return key;
+    if (/^data:/.test(held.src)) return held.src;
+    if (!held.data) {
+      try {
+        var scale = Math.min(1, 320 / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        held.data = c.toDataURL('image/jpeg', 0.85);
+      } catch (e) { held.data = ''; }
+    }
+    return held.data;
+  }
+
+  function picBlur(img, on) {
+    var held = heldFor(img);
+    if (on) {
+      if (!held.blurred) {
+        held.filter = img.style.getPropertyValue('filter');
+        held.prio = img.style.getPropertyPriority('filter');
+        held.blurred = true;
+      }
+      var w = img.clientWidth || img.naturalWidth || 240;
+      img.style.setProperty('filter', 'blur(' + Math.max(12, Math.min(40, Math.round(w / 7))) + 'px)', 'important');
+    } else if (held.blurred) {
+      if (held.filter) img.style.setProperty('filter', held.filter, held.prio); else img.style.removeProperty('filter');
+      held.blurred = false;
+    }
+  }
+
+  // Whether a picture is too small to matter, or broken. Unknown until it has loaded.
+  function picSkip(img) {
+    if (!img.complete) return false;
+    var nw = img.naturalWidth, nh = img.naturalHeight;
+    if (!nw || !nh) return true;
+    if (Math.max(nw, nh) < PIC_MIN) return true;
+    var cw = img.clientWidth, ch = img.clientHeight;
+    return cw > 0 && ch > 0 && Math.max(cw, ch) < 32;
+  }
+
+  // Called as each picture appears or changes, before it is drawn: blurred unless already known to be fine.
+  function picSeen(img) {
+    if (!S.pictures || SCOUT) return;
+    var key = picKey(img);
+    if (!key) return;
+    if (pics[key] === 'ok' || picSkip(img)) picBlur(img, false); else picBlur(img, true);
+  }
+
+  function scanPictures() {
+    if (SCOUT) return;
+    var imgs = document.images, i, img, key, ask = [], seen = {}, vh = window.innerHeight || 800;
+    if (!imgs || !imgs.length) return;
+    if (!S.pictures) {
+      if (S.picturesWere) for (i = 0; i < imgs.length; i++) picBlur(imgs[i], false);
+      S.picturesWere = false;
+      return;
+    }
+    S.picturesWere = true;
+    for (i = 0; i < imgs.length; i++) {
+      img = imgs[i];
+      key = picKey(img);
+      if (!key) continue;
+      if (picSkip(img) || pics[key] === 'ok') { picBlur(img, false); continue; }
+      picBlur(img, true);
+      if (pics[key] === 'hide' || !img.complete || seen[key]) continue;
+      seen[key] = 1;
+      var r = img.getBoundingClientRect();
+      ask.push({ img: img, key: key, near: r.bottom > -vh && r.top < vh * 2 && r.width > 0 });
+    }
+    if (!ask.length || !B.pictures) return;
+    // The ones on screen or close to it first.
+    ask.sort(function (a, b) { return (b.near ? 1 : 0) - (a.near ? 1 : 0); });
+    var list = [];
+    for (i = 0; i < ask.length && list.length < 40; i++) {
+      var address = picAddress(ask[i].img, ask[i].key);
+      if (address) list.push([ask[i].key, address, location.href]);
+      else pics[ask[i].key] = 'ok'; // a picture the page will not let be read: nothing to check it with
+    }
+    try {
+      var answers = JSON.parse(B.pictures(JSON.stringify(list))), changed = false;
+      for (key in answers) if (answers[key] !== 'wait') { pics[key] = answers[key]; changed = true; }
+      if (changed) for (i = 0; i < imgs.length; i++) if (pics[picKey(imgs[i])] === 'ok') picBlur(imgs[i], false);
+    } catch (e) { /* asked again next time */ }
+  }
+
+  function watchPictures() {
+    try { S.pictures = !!JSON.parse(B.config()).pictures; } catch (e) { S.pictures = false; }
+    if (SCOUT || picObserver || !window.MutationObserver) return;
+    picObserver = new MutationObserver(function (records) {
+      if (!S.pictures) return;
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        if (r.type === 'attributes') { if (r.target.tagName === 'IMG') picSeen(r.target); continue; }
+        for (var j = 0; j < r.addedNodes.length; j++) {
+          var n = r.addedNodes[j];
+          if (n.nodeType !== 1) continue;
+          if (n.tagName === 'IMG') picSeen(n);
+          else if (n.getElementsByTagName) { var inner = n.getElementsByTagName('img'); for (var k = 0; k < inner.length; k++) picSeen(inner[k]); }
+        }
+      }
+    });
+    // The whole document, which at the very start of a page may not have its root element yet.
+    picObserver.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
+    // A picture that loads is looked at again: now its size is known, and it can be asked about.
+    document.addEventListener('load', function (e) {
+      if (!e.target || e.target.tagName !== 'IMG') return;
+      picSeen(e.target);
+      if (S.pictures && !S.picSoon) S.picSoon = setTimeout(function () { S.picSoon = 0; scanPictures(); }, 120);
+    }, true);
+  }
+
   function tick() {
     S.ticks++;
     try { if (B.version() !== S.version) loadConfig(); } catch (e) { return; }
     if (!SCOUT) noticeNewPage();
+    if (S.ticks % 5 === 0) scanPictures();
     var videos = document.querySelectorAll('video');
     if (!videos.length) return;
     if (SCOUT) { scoutTick(videos); return; }
@@ -1095,5 +1248,6 @@
     }
   }
 
+  watchPictures();
   setInterval(tick, TICK_MS);
 })();

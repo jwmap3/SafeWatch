@@ -202,7 +202,14 @@ open class BrowserActivity : AppCompatActivity() {
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var pageScript = ""
-    private var mobileAgent = ""
+    @Volatile private var mobileAgent = ""
+    /** Checks the pictures on pages for nudity; videos are watched separately below. */
+    private val pictures = PagePictures(
+        detector = { detector },
+        hides = { level -> settings.nudity.filters(level) },
+        agent = { mobileAgent },
+        note = { note(it) },
+    )
     private var fixedKey: String? = null
     private var signingInTo: Service? = null
     private var sawSignInPage = false
@@ -925,6 +932,7 @@ open class BrowserActivity : AppCompatActivity() {
         }
         scout?.stop()
         scout = null
+        pictures.close()
         val open = detector
         detector = null
         background.execute { open?.close() }
@@ -1488,6 +1496,8 @@ open class BrowserActivity : AppCompatActivity() {
                 .put("language", settings.language != Strictness.OFF)
                 .put("showCaptions", Prefs.showCaptions(applicationContext))
                 .put("strict", Prefs.silentWithoutCaptions(applicationContext))
+                .put("pictures", settings.nudity != Strictness.OFF && Prefs.checkPictures(applicationContext) &&
+                    NudityDetector.isInstalled(applicationContext))
                 .put("tags", tags)
                 .toString()
         }
@@ -1641,6 +1651,13 @@ open class BrowserActivity : AppCompatActivity() {
         /** True while the player view is up, so the page should let its video fill the screen. */
         @JavascriptInterface
         fun fullPicture(): Boolean = wantsFullPicture
+
+        /**
+         * The pictures on the page, as `[[key, address, page], ...]`: answers `{key: "ok" | "hide" | "wait"}`, and
+         * starts checking the ones not seen before. The page keeps each blurred until it hears "ok".
+         */
+        @JavascriptInterface
+        fun pictures(list: String): String = this@BrowserActivity.pictures.ask(list)
     }
 
     private fun videoIsPlaying(): Boolean = SystemClock.elapsedRealtime() - lastBeatAt < 1000

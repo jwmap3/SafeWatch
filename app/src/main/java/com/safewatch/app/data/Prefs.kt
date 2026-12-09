@@ -270,6 +270,11 @@ object Prefs {
 
     fun setLookAhead(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("lookAhead", on).apply()
 
+    /** Whether pictures on web pages in the browser are checked for nudity too, not only videos. */
+    fun checkPictures(ctx: Context): Boolean = prefs(ctx).getBoolean("checkPictures", true)
+
+    fun setCheckPictures(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("checkPictures", on).apply()
+
     // ---- Colours the viewer picked. 0 means "use the built-in colour". ----
 
     const val COLOR_PRIMARY = "colorPrimary"
