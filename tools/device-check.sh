@@ -210,6 +210,10 @@ PY
   timeout 60 adb exec-out run-as $PKG sh -c 'cat "$(ls -t files/clean/*.jpg | head -1)"' > "$OUT/22-cover.jpg"
   [ -s "$OUT/22-cover.jpg" ] && echo "cover picture: made" | tee -a "$OUT/summary.txt" || { echo "cover picture: MISSING" | tee -a "$OUT/summary.txt"; rm -f "$OUT/22-cover.jpg"; }
   tap "Test clip";        shot 22j-copy-options 3
+  tap "What was taken out"; shot 22j2-taken-out 3
+  tap "Show the words";   shot 22j3-taken-out-words 2
+  adb shell input swipe 540 1700 540 600 400; shot 22j4-taken-out-more 2
+  timeout 30 adb exec-out run-as $PKG sh -c 'cat "$(ls -t files/clean/*.removed.json | head -1)"' | tee -a "$OUT/summary.txt"; echo | tee -a "$OUT/summary.txt"
   tap "Watch on Phone";   shot 22k-copy-on-phone 5
   back
   adb logcat -d -s SafeWatch:I > "$OUT/22-superclean-log.txt"

@@ -1047,3 +1047,48 @@ class SiteBlockTest {
         assertEquals(null, SiteBlock(setOf("badsite.example"), blockAdult = false).reason("badsite.example"))
     }
 }
+
+class RemovalListTest {
+    // A 60-second video: 10 s to 20 s cut out, a word muted at 30 s, a scene blurred from 40 s to 45 s.
+    private val plan = CleanPlan(60_000, keep = listOf(0L..10_000L, 20_000L..60_000L), mute = listOf(29_800L..31_000L), blur = listOf(40_000L..45_000L))
+
+    @Test fun timesAreGivenOnTheCleanCopy() {
+        assertEquals(5_000, RemovalList.copyTime(plan, 5_000))
+        assertEquals(10_000, RemovalList.copyTime(plan, 15_000)) // inside the cut: where the copy jumps over it
+        assertEquals(20_000, RemovalList.copyTime(plan, 30_000))
+    }
+
+    @Test fun onlyWhatWasTakenOutIsListedAndOneSceneIsOneEntry() {
+        val found = listOf(
+            // Claude saw the same scene in three frames, two seconds apart.
+            Removal(10_000, 14_500, Removal.Kind.SCENE, "Nudity", "couple undressing", "Claude"),
+            Removal(12_000, 16_500, Removal.Kind.SCENE, "Nudity", "couple undressing", "Claude"),
+            Removal(14_000, 18_500, Removal.Kind.SCENE, "Nudity", "couple in bed", "Claude"),
+            // The same word, found in the captions and by Claude.
+            Removal(29_800, 31_000, Removal.Kind.WORD, "shit", "oh shit", "captions"),
+            Removal(29_800, 31_000, Removal.Kind.WORD, "Shit", "oh shit", "Claude"),
+            Removal(40_500, 44_000, Removal.Kind.SCENE, "Kissing", "", "Claude"),
+            // Found, but the viewer's settings left it in.
+            Removal(50_000, 51_000, Removal.Kind.WORD, "damn", "damn it", "captions"),
+        )
+        val items = RemovalList.build(plan, found)
+        assertEquals(3, items.size)
+        val (scene, word, blurred) = items
+        assertEquals(RemovedItem.Done.CUT, scene.done)
+        assertEquals(10_000, scene.atMs)
+        assertEquals(10_000, scene.lengthMs)
+        assertEquals("couple undressing; couple in bed", scene.detail)
+        assertEquals(RemovedItem.Done.MUTED, word.done)
+        assertEquals(19_800, word.atMs) // where the muting starts, on the copy
+        assertEquals("captions and Claude", word.source)
+        assertEquals(RemovedItem.Done.BLURRED, blurred.done)
+        assertEquals("1 scene cut · 1 blurred · 1 word muted", RemovalList.count(items))
+        assertEquals(items, RemovalList.fromJson(RemovalList.toJson(items)))
+    }
+
+    @Test fun claudesNoteOnEachSceneIsRead() {
+        val flags = Superclean.readFlags("{\"flagged\":[{\"time\":\"0:01:02\",\"what\":\"kiss\",\"severity\":2,\"note\":\"two people kissing\"}]}")
+        assertEquals("two people kissing", flags.single().note)
+        assertEquals(62_000, flags.single().atMs)
+    }
+}

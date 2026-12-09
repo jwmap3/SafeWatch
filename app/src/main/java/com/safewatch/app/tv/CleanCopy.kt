@@ -129,6 +129,11 @@ data class CleanCopyFile(val file: File, val title: String, val summary: String,
 
     /** The cover picture made from the video, or null if there is none. */
     val thumb: File? get() = File(file.parentFile, file.nameWithoutExtension + ".jpg").takeIf { it.exists() }
+
+    /** What was taken out, one entry per scene and word, or null for a copy made before edenOS kept this list. */
+    val removed: List<com.safewatch.core.RemovedItem>? get() =
+        File(file.parentFile, file.nameWithoutExtension + ".removed.json").takeIf { it.exists() }
+            ?.let { try { com.safewatch.core.RemovalList.fromJson(it.readText()) } catch (e: Exception) { null } }
 }
 
 /**
@@ -163,6 +168,13 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
     private fun reportShare(step: String, percent: Int) =
         tell(step, if (percent < 0) -1 else shareFrom + (shareTo - shareFrom) * percent.coerceIn(0, 100) / 100)
 
+    /** What the nudity detector's levels mean, in the list of what was taken out. */
+    private fun nudityName(level: Int) = when (level) {
+        3 -> "Explicit nudity"
+        2 -> "Nudity"
+        else -> "Partial nudity or underwear"
+    }
+
     /** Runs every step. Call off the main thread. Returns the copy, or throws with a reason a person can read. */
     fun make(source: CleanSource): CleanCopyFile {
         val work = File(context.cacheDir, "clean-work").apply { mkdirs() }
@@ -184,11 +196,21 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         val tags = ArrayList(TagStore.load(context, source.key).filter { source.superclean.isEmpty() || it.source != Tag.SOURCE_CLAUDE })
         val notes = ArrayList<String>()
 
+        // What each removal is, for the list the viewer can read before watching.
+        val removals = ArrayList<com.safewatch.core.Removal>()
+
         // Cursing, from the captions.
         val cues = source.captions.flatMap { readCaptions(it) }
         if (settings.language != Strictness.OFF) {
             if (cues.isEmpty()) notes += "no captions were found, so cursing could not be muted"
-            else tags += CueTagger.tagsFor(cues, ProfanityMatcher(settings))
+            else {
+                val matcher = ProfanityMatcher(settings)
+                tags += CueTagger.tagsFor(cues, matcher)
+                for (cue in cues) for (m in matcher.find(cue.text)) {
+                    removals += com.safewatch.core.Removal(cue.startMs, cue.endMs, com.safewatch.core.Removal.Kind.WORD,
+                        cue.text.substring(m.start, m.end), cue.text, "captions")
+                }
+            }
         }
         check()
 
@@ -199,6 +221,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
             if (found == null) notes += "nudity detection is not set up, so nothing was blurred"
             else {
                 tags += found
+                removals += found.map { com.safewatch.core.Removal(it.startMs, it.endMs, com.safewatch.core.Removal.Kind.SCENE, nudityName(it.level), "", "the nudity detector") }
                 val kept = TagStore.load(context, source.key).filter { it.source != Tag.SOURCE_SCAN }
                 TagStore.save(context, source.key, source.title, kept + found) // the live player benefits too
             }
@@ -228,6 +251,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                 share(35, 75)
                 val found = SupercleanRun(context, settings, wishes, { step, percent -> report(step, percent) }, ::check).run(input, durationMs, cues)
                 tags += found.tags
+                removals += found.removals
                 notes += found.note
                 // Keep a running estimate of what has been spent on the key.
                 val model = Prefs.claudeModel(context)
@@ -253,6 +277,11 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         if (!makeThumb(output, cover)) makeThumb(input, cover)
         com.safewatch.app.data.FilterLog.add("copy: cover picture " + if (cover.exists()) "made (${cover.length() / 1024} KB)" else "not made")
         val summary = (listOf(plan.summary()) + notes).joinToString("; ")
+        try {
+            File(folder(context), "$id.removed.json").writeText(com.safewatch.core.RemovalList.toJson(com.safewatch.core.RemovalList.build(plan, removals)))
+        } catch (e: Exception) {
+            com.safewatch.app.data.FilterLog.add("copy: the list of what was taken out could not be saved: ${e.message}")
+        }
         File(folder(context), "$id.json").writeText(JSONObject()
             .put("title", source.title).put("summary", summary).put("madeAt", System.currentTimeMillis())
             .put("durationMs", plan.keep.sumOf { it.last - it.first }).put("key", source.key).put("source", source.toJson()).toString())
@@ -654,6 +683,7 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
             video.delete()
             val base = video.name.removeSuffix(".mp4")
             File(video.parentFile, "$base.json").delete()
+            File(video.parentFile, "$base.removed.json").delete()
             File(video.parentFile, "$base.jpg").delete()
         }
 

@@ -174,12 +174,28 @@ object Superclean {
     }
 
     fun pictureAsk(): String =
-        "Answer with JSON only, no other text, in this form: {\"flagged\":[{\"time\":\"0:12:34\",\"what\":\"nudity\",\"severity\":2}]}. " +
-            "what is one of the ids listed, or guide for a Parents Guide moment; severity is 1 (mild or brief), 2 (clear) or 3 " +
-            "(explicit or graphic). Use the times printed on the frames. If nothing needs taking out, answer {\"flagged\":[]}."
+        "Answer with JSON only, no other text, in this form: {\"flagged\":[{\"time\":\"0:12:34\",\"what\":\"nudity\",\"severity\":2," +
+            "\"note\":\"couple undressing in a bedroom\"}]}. what is one of the ids listed, or guide for a Parents Guide moment; " +
+            "severity is 1 (mild or brief), 2 (clear) or 3 (explicit or graphic); note says in a few plain, non-graphic words what " +
+            "the frame shows, for the parent's list of what was taken out. Use the times printed on the frames. If nothing needs " +
+            "taking out, answer {\"flagged\":[]}."
+
+    /** What each flagged moment is, for the list a viewer can read: the choice's name, or the Parents Guide. */
+    fun removals(flags: List<Flag>, stepMs: Long, wishes: Wishes): List<Removal> = flags
+        .filter { f -> choice(f.what) == null || f.what in wishes.remove }
+        .map { f ->
+            val name = choice(f.what)?.name ?: if (f.what == "guide") "From the Parents Guide" else f.what.replaceFirstChar { it.uppercase() }
+            Removal(maxOf(0, f.atMs - stepMs), f.atMs + stepMs + 500, Removal.Kind.SCENE, name, f.note, "Claude")
+        }
+
+    /** The words and lines Claude said to mute, for the list a viewer can read. */
+    fun wordRemovals(found: List<Pair<Cue, Mute>>): List<Removal> = found.flatMap { (cue, mute) ->
+        if (mute.whole) listOf(Removal(cue.startMs, cue.endMs, Removal.Kind.LINE, "A line", cue.text, "Claude"))
+        else mute.words.map { Removal(cue.startMs, cue.endMs, Removal.Kind.WORD, it, cue.text, "Claude") }
+    }
 
     /** A moment Claude said to take out. */
-    data class Flag(val atMs: Long, val what: String, val severity: Int)
+    data class Flag(val atMs: Long, val what: String, val severity: Int, val note: String = "")
 
     fun readFlags(answer: String): List<Flag> {
         val o = jsonIn(answer, "flagged") ?: return emptyList()
@@ -188,7 +204,8 @@ object Superclean {
             val at = time(m["time"]?.toString() ?: return@mapNotNull null) ?: return@mapNotNull null
             val what = (m["what"] ?: m["kind"])?.toString()?.lowercase() ?: "guide"
             val severity = (m["severity"] as? Double)?.toInt() ?: m["severity"]?.toString()?.toIntOrNull() ?: 2
-            Flag(at, what, severity.coerceIn(1, 3))
+            val note = m["note"]?.toString()?.trim()?.take(80).orEmpty()
+            Flag(at, what, severity.coerceIn(1, 3), note)
         }
     }
 

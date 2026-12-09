@@ -35,7 +35,11 @@ class SupercleanRun(
     private val check: () -> Unit,
 ) {
     /** What Claude found; [finished] is false when it stopped part way (the key was refused). */
-    data class Result(val tags: List<Tag>, val note: String, val finished: Boolean = true)
+    data class Result(val tags: List<Tag>, val note: String, val finished: Boolean = true,
+                      /** What each scene and word was, for the list the viewer can read before watching. */
+                      val removals: List<com.safewatch.core.Removal> = emptyList())
+
+    private val found = java.util.Collections.synchronizedList(ArrayList<com.safewatch.core.Removal>())
 
     private val api = claude(context)
     @Volatile private var keyRefused = false
@@ -48,14 +52,14 @@ class SupercleanRun(
         val scenes = if (looks) pictures(video, durationMs, step) else emptyList()
         if (keyRefused) return Result(emptyList(), "Superclean stopped: the Claude key was not accepted", finished = false)
         val mutes = if (reads && cues.isNotEmpty()) words(cues) else emptyList()
-        if (keyRefused) return Result(scenes, "Superclean stopped part way: the Claude key was not accepted", finished = false)
+        if (keyRefused) return Result(scenes, "Superclean stopped part way: the Claude key was not accepted", finished = false, removals = found.toList())
         val missed = failedParts
         val verb = if (wishes.cut) "cut" else "blur"
         val note = "Superclean: Claude found ${scenes.size} ${if (scenes.size == 1) "scene" else "scenes"} to $verb and " +
             "${mutes.size} ${if (mutes.size == 1) "place" else "places"} to mute" +
             (if (reads && cues.isEmpty()) " (no captions to read)" else "") +
             (if (missed > 0) "; $missed ${if (missed == 1) "part" else "parts"} of the video could not be checked by Claude" else "")
-        return Result(scenes + mutes, note)
+        return Result(scenes + mutes, note, removals = found.toList())
     }
 
     // ---- Pictures ----
@@ -93,6 +97,7 @@ class SupercleanRun(
             pool.shutdownNow()
             try { retriever.release() } catch (e: Exception) { /* already released */ }
         }
+        found += Superclean.removals(flags, step, wishes)
         return Superclean.scenes(flags, step, wishes)
     }
 
@@ -155,6 +160,7 @@ class SupercleanRun(
             val answer = ask(system, listOf(ClaudeApi.Part.Text(Superclean.wordsAsk(chunk.map { it.text }))), 4000) ?: return@forEachIndexed
             for (mute in Superclean.readMutes(answer)) chunk.getOrNull(mute.line - 1)?.let { found += it to mute }
         }
+        this.found += Superclean.wordRemovals(found)
         return Superclean.muteTags(found, settings)
     }
 

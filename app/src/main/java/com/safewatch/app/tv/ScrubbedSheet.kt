@@ -51,8 +51,39 @@ object ScrubbedSheet {
             text = meta(activity, copy)
             textSize = 13f
             setTextColor(Ui.color(activity, R.color.text_secondary))
-            setPadding(Ui.dp(activity, 2), Ui.dp(activity, 2), 0, Ui.dp(activity, 16))
+            setPadding(Ui.dp(activity, 2), Ui.dp(activity, 2), 0, Ui.dp(activity, 12))
         })
+        // What Superclean took out, one tap away, to read before watching.
+        val removed = copy.removed
+        body.addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.rounded(Ui.color(activity, R.color.fill), Ui.dp(activity, 14).toFloat())
+            setPadding(Ui.dp(activity, 14), Ui.dp(activity, 12), Ui.dp(activity, 10), Ui.dp(activity, 12))
+            addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(activity).apply {
+                    text = "What was taken out"
+                    textSize = 15f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(Ui.color(activity, R.color.text))
+                })
+                addView(TextView(activity).apply {
+                    text = if (removed != null) com.safewatch.core.RemovalList.count(removed) else copy.summary.substringBefore(";")
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(Ui.color(activity, R.color.text_secondary))
+                })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(TextView(activity).apply {
+                text = "\u203A"
+                textSize = 24f
+                setTextColor(Ui.color(activity, R.color.text_secondary))
+            })
+            foreground = Ui.ripple(activity)
+            Sheet.pressable(this)
+            setOnClickListener { sheet.swap { removedList(activity, sheet, copy, onChanged) } }
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(activity, 14) })
         body.addView(LinearLayout(activity).apply {
             addView(choice(activity, "Send to TV", R.drawable.ic_cast, primary = true) {
                 sheet.swap { pickTv(activity, sheet, copy, onChanged) }
@@ -170,6 +201,125 @@ object ScrubbedSheet {
             Sheet.pressable(this)
             setOnClickListener { Sounds.play(activity, Sounds.OPEN); onClick() }
         }
+
+    // ---- What was taken out: every scene and word, in order, on the copy's own timeline ----
+
+    private var showWords = false
+
+    private fun removedList(activity: Activity, sheet: Sheet, copy: CleanCopyFile, onChanged: () -> Unit) {
+        val body = sheet.body
+        body.addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(Ui.iconButton(activity, R.drawable.ic_back, "Back") { sheet.swap { options(activity, sheet, copy, onChanged) } })
+            addView(TextView(activity).apply {
+                text = "What was taken out"
+                textSize = 20f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(Ui.color(activity, R.color.text))
+            })
+        })
+        val items = copy.removed
+        if (items == null) {
+            // Made before edenOS kept a full list: the summary is all there is.
+            body.addView(Ui.caption(activity, copy.summary.replace("; ", "\n")))
+            body.addView(Ui.caption(activity, "Movies scrubbed from now on list every scene and word."))
+            return
+        }
+        body.addView(TextView(activity).apply {
+            text = com.safewatch.core.RemovalList.count(items)
+            textSize = 14f
+            setTextColor(Ui.color(activity, R.color.text_secondary))
+            setPadding(Ui.dp(activity, 4), 0, 0, Ui.dp(activity, 10))
+        })
+        if (items.isEmpty()) {
+            body.addView(Ui.caption(activity, "Nothing in this movie needed taking out."))
+            return
+        }
+        val hasWords = items.any { it.kind != com.safewatch.core.Removal.Kind.SCENE }
+        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        fun fill() {
+            list.removeAllViews()
+            items.forEachIndexed { i, item ->
+                if (i > 0) list.addView(Ui.divider(activity))
+                list.addView(removedRow(activity, item))
+            }
+        }
+        if (hasWords) body.addView(Ui.card(activity).apply {
+            background = Ui.rounded(Ui.color(activity, R.color.fill), Ui.dp(activity, 14).toFloat())
+            // Words are hidden as f*** unless asked, in case little ones are looking.
+            addView(Ui.switchRow(activity, "Show the words", showWords) { showWords = it; fill() })
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(activity, 10) })
+        fill()
+        body.addView(Ui.card(activity).apply {
+            background = Ui.rounded(Ui.color(activity, R.color.fill), Ui.dp(activity, 14).toFloat())
+            addView(list)
+        })
+        body.addView(Ui.caption(activity, "Times are in the scrubbed movie. A cut scene is where it skips ahead."))
+        body.addView(Ui.actionButton(activity, "Watch on Phone") {
+            sheet.close { PlayerActivity.openCopy(activity, copy.file, copy.title) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(activity, 8) })
+    }
+
+    private fun removedRow(activity: Activity, item: com.safewatch.core.RemovedItem): View = LinearLayout(activity).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(activity, 14), Ui.dp(activity, 11), Ui.dp(activity, 12), Ui.dp(activity, 11))
+        addView(TextView(activity).apply {
+            text = Ui.time(item.atMs)
+            textSize = 13f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Ui.color(activity, R.color.text_secondary))
+        }, LinearLayout.LayoutParams(Ui.dp(activity, 64), -2))
+        val scene = item.kind == com.safewatch.core.Removal.Kind.SCENE
+        val title = when {
+            scene -> item.what
+            item.kind == com.safewatch.core.Removal.Kind.LINE -> "A line of talk"
+            showWords -> "\u201C${item.what}\u201D"
+            else -> mask(item.what)
+        }
+        val under = listOfNotNull(
+            when {
+                scene -> item.detail.takeIf { it.isNotBlank() }?.replaceFirstChar { it.uppercase() }
+                showWords -> item.detail.takeIf { it.isNotBlank() }?.let { "\u201C$it\u201D" }
+                else -> null
+            },
+            item.source.takeIf { it.isNotBlank() }?.let { "Found by $it" },
+        ).joinToString("  ·  ")
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(activity).apply {
+                text = title
+                textSize = 15f
+                setTextColor(Ui.color(activity, R.color.text))
+            })
+            if (under.isNotEmpty()) addView(TextView(activity).apply {
+                text = under
+                textSize = 12.5f
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Ui.color(activity, R.color.text_secondary))
+            })
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Ui.dp(activity, 8) })
+        val (label, tint) = when (item.done) {
+            com.safewatch.core.RemovedItem.Done.CUT -> "Cut ${(item.lengthMs + 500) / 1000} s" to Color.rgb(224, 112, 72)
+            com.safewatch.core.RemovedItem.Done.BLURRED -> "Blurred" to Color.rgb(138, 92, 240)
+            com.safewatch.core.RemovedItem.Done.MUTED -> "Muted" to Color.rgb(61, 125, 240)
+        }
+        addView(TextView(activity).apply {
+            text = label
+            textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(tint)
+            background = Ui.rounded(Color.argb(38, Color.red(tint), Color.green(tint), Color.blue(tint)), Ui.dp(activity, 8).toFloat())
+            setPadding(Ui.dp(activity, 8), Ui.dp(activity, 3), Ui.dp(activity, 8), Ui.dp(activity, 4))
+        })
+    }
+
+    /** A word with all but its first letter hidden: f***. */
+    private fun mask(word: String): String {
+        val w = word.trim()
+        if (w.length <= 1) return w
+        return w.first() + w.drop(1).map { if (it.isLetterOrDigit()) '*' else it }.joinToString("")
+    }
 
     // ---- Send to TV: the TVs on the Wi-Fi, found while the viewer watches ----
 

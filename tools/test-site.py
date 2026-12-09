@@ -53,8 +53,8 @@ def answer(request):
         return text("Here it is:\n" + json.dumps(GUIDE))
     if "frames" in system:
         # Kissing was not chosen (the usual choices), so the app should leave it; the Parents Guide moment goes.
-        return text(json.dumps({"flagged": [{"time": "0:00:04", "what": "kissing", "severity": 1},
-                                            {"time": "0:00:10", "what": "guide", "severity": 2}]}))
+        return text(json.dumps({"flagged": [{"time": "0:00:04", "what": "kissing", "severity": 1, "note": "two people kissing"},
+                                            {"time": "0:00:10", "what": "guide", "severity": 2, "note": "a fight the guide warns of"}]}))
     if "caption lines" in system:
         return text(json.dumps({"mute": [{"line": 2, "words": [], "whole": True}]}))
     return text("{}")
