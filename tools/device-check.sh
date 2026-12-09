@@ -136,6 +136,8 @@ make_copy() {  # $1: a name for the files, $2: the page
   shot "$1-page" 10
   tap "More";               sleep 1
   tap "Send to TV";         shot "$1-send" 3
+  # From here the test computer's connection is shaky: each piece fails once (see tools/test-site.py).
+  curl -s -m 5 -o /dev/null http://127.0.0.1:8765/shaky-on
   tap "Clean copy to TV";   sleep 3
   timeout 60 python3 tools/tap.py "Allow" > /dev/null
   shot "$1-making" 5
@@ -149,6 +151,9 @@ make_copy() {  # $1: a name for the files, $2: the page
   ls -la "$OUT/$1.mp4" | tee -a "$OUT/summary.txt"
   [ -s "$OUT/$1.mp4" ] || rm -f "$OUT/$1.mp4"
   adb logcat -d -s SafeWatch:I > "$OUT/$1-log.txt"
+  # How the download got through the shaky connection.
+  { echo "shaky connection for $1:"; cat /tmp/tvsite/shaky.txt 2>/dev/null; rm -f /tmp/tvsite/shaky.txt
+    adb logcat -d -s SafeWatch:I | grep -E "try [0-9]+ of|carrying on|starts over|earlier try|fresh addresses" | head -20; } | tee -a "$OUT/summary.txt"
 }
 if curl -s -o /dev/null -m 5 http://127.0.0.1:8765/page.html; then
   start;                  sleep 5

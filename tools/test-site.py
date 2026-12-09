@@ -111,5 +111,67 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    # ---- A shaky connection, so the device check sees downloads survive one ----
+    # The stream's pieces and the whole test film each fail once, in a different way, the first time they are asked
+    # for: a server error, a connection that ends half way, and a piece that stalls longer than the phone waits.
+    # Only once /shaky-on is asked for. Ranges are honoured, so a whole file can carry on from where it stopped. Each failure is written to shaky.txt.
+
+    def do_GET(self):
+        global shaky_on
+        name = self.path.split("?")[0]
+        if name == "/shaky-on":
+            # Only the download being tested is shaken, not the page's own playing of the video before it.
+            with lock:
+                failed.clear()
+                shaky_on = True
+            self.send_response(204)
+            self.end_headers()
+            return
+        local = os.path.join(ROOT, name.lstrip("/"))
+        shaky = shaky_on and ((name.startswith("/hls/") and name.endswith(".ts")) or name == "/clip.webm")
+        if not shaky or not os.path.isfile(local):
+            return super().do_GET()
+        with lock:
+            seen = name in failed
+            failed.add(name)
+            order = len(failed)
+        data = open(local, "rb").read()
+        start, end = 0, len(data) - 1
+        ranged = self.headers.get("Range", "")
+        if ranged.startswith("bytes="):
+            a, _, b = ranged[6:].partition("-")
+            start = int(a or 0)
+            end = int(b) if b else len(data) - 1
+        part = data[start:end + 1]
+        how = None if seen else ("cut" if name == "/clip.webm" else ["error", "cut", "stall"][order % 3])
+        if how:
+            with lock, open(os.path.join(ROOT, "shaky.txt"), "a") as log:
+                log.write("%s %s\n" % (how, name))
+        if how == "error":
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if how == "stall":
+            import time
+            time.sleep(40)
+        self.send_response(206 if ranged else 200)
+        self.send_header("Content-Type", "video/webm" if name.endswith(".webm") else "video/mp2t")
+        self.send_header("Accept-Ranges", "bytes")
+        if ranged:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, start + len(part) - 1, len(data)))
+        self.send_header("Content-Length", str(len(part)))
+        self.end_headers()
+        try:
+            self.wfile.write(part[: len(part) // 2] if how == "cut" else part)
+            if how == "cut":
+                self.wfile.flush()
+                self.connection.shutdown(2)
+        except OSError:
+            pass
+
+
+failed = set()
+shaky_on = False
 
 http.server.ThreadingHTTPServer(("", PORT), Handler).serve_forever()
