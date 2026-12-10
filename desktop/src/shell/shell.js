@@ -392,7 +392,9 @@
     level.classList.add('wide');
     body.appendChild(card(level,
       line('When found', seg(['Hide', 'Skip'], settings.nudityAction === 'SKIP' ? 1 : 0, (i) => save({ nudityAction: i ? 'SKIP' : 'BLUR' }))),
-      line('Hidden pictures', seg(['Blurred', 'Black'], settings.hideStyle === 'black' ? 1 : 0, (i) => save({ hideStyle: i ? 'black' : 'blur' })))));
+      line('Hidden pictures', seg(['Blurred', 'Black'], settings.hideStyle === 'black' ? 1 : 0, (i) => save({ hideStyle: i ? 'black' : 'blur' }))),
+      switchLine('Pictures on web pages', settings.checkPictures !== false, (on) => save({ checkPictures: on }),
+        'Photos stay blurred until checked; those with nudity stay blurred')));
     const status = await eden.model();
     body.appendChild(el('div', 'group', 'Detection'));
     const getIt = el('button', 'btn', status === 'failed' ? 'Try again' : 'Set up');

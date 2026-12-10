@@ -9,7 +9,7 @@ const DEFAULTS = {
   language: 'MEDIUM', blasphemy: true, wordChoices: {}, customWords: [], allowedWords: [],
   showCaptions: false, silentWithoutCaptions: false,
   // Nudity.
-  nudity: 'MEDIUM', nudityAction: 'BLUR', hideStyle: 'blur', testBlurUntil: 0,
+  nudity: 'MEDIUM', nudityAction: 'BLUR', hideStyle: 'blur', testBlurUntil: 0, checkPictures: true,
   // Browser.
   searchEngine: 'google', blockAdult: true, blockSocial: true, blockPopups: true,
   // Home.

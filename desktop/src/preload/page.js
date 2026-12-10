@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 const METHODS = ['version', 'scout', 'config', 'cueWindows', 'captionCues', 'spans', 'captionState', 'beat', 'state', 'command',
-  'bestQuality', 'fullPicture', 'note', 'source', 'manifest', 'copyCues'];
+  'bestQuality', 'fullPicture', 'note', 'source', 'manifest', 'copyCues', 'pictures'];
 const bridge = {};
 for (const m of METHODS) bridge[m] = (...args) => ipcRenderer.sendSync('bridge', m, ...args.map((a) => (typeof a === 'object' ? String(a) : a)));
 contextBridge.exposeInMainWorld('SafeWatchBridge', bridge);

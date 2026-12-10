@@ -16,6 +16,7 @@ const S = require('../shared/streams');
 const SERVICES = require('../shared/services');
 const transport = require('./transport');
 const copiesModule = require('./copies');
+const picturesModule = require('./pictures');
 
 const ROOT = path.join(__dirname, '..', '..');
 const BAR = 56;
@@ -264,6 +265,7 @@ function showCurtain(on, frame) {
 }
 
 let detectorReady = null;
+let detectorOk = false; // the detector is running and answering
 let checks = 0; // pictures looked at, for the self-test
 const waiting = new Map();
 let frameId = 0;
@@ -276,11 +278,11 @@ function startDetector() {
   });
   detectorReady = new Promise((resolve) => {
     const done = (ok) => { ipcMain.removeAllListeners('detector-ready'); resolve(ok); };
-    ipcMain.on('detector-ready', (e, ok, info) => { note('nudity detection: ' + (ok ? 'ready' : 'could not start') + (info ? ' (' + info + ')' : '')); done(ok); });
+    ipcMain.on('detector-ready', (e, ok, info) => { note('nudity detection: ' + (ok ? 'ready' : 'could not start') + (info ? ' (' + info + ')' : '')); detectorOk = !!ok; done(ok); });
     setTimeout(() => done(false), 60000);
   });
   detector.loadURL('eden://app/src/detector/detector.html');
-  detector.on('closed', () => { detector = null; detectorReady = null; });
+  detector.on('closed', () => { detector = null; detectorReady = null; detectorOk = false; });
   return detectorReady;
 }
 
@@ -338,7 +340,8 @@ const bridge = {
   scout: () => false,
   config: () => {
     const s = store.get();
-    return JSON.stringify({ version, language: s.language !== 'OFF', showCaptions: s.showCaptions, strict: s.silentWithoutCaptions, tags: [] });
+    return JSON.stringify({ version, language: s.language !== 'OFF', showCaptions: s.showCaptions, strict: s.silentWithoutCaptions, tags: [],
+      pictures: s.nudity !== 'OFF' && s.checkPictures !== false && model.installed() });
   },
   cueWindows: (wc, lines) => {
     try {
@@ -379,6 +382,8 @@ const bridge = {
     try { st.tracks = JSON.parse(captions).filter((c) => /^https?:/.test(c)); } catch (e) { st.tracks = []; }
     tellState();
   },
+  // The pictures on the page, as [[key, address, page], ...]: answers {key: "ok" | "hide" | "wait"}.
+  pictures: (wc, list) => (pictureChecker ? pictureChecker.ask(String(list)) : '{}'),
   // A stream's manifest the page loaded: kept, with whether it may be saved, for a clean copy.
   manifest: (wc, kind, address, text, frame) => {
     if (!/^https?:/.test(String(address))) return;
@@ -489,6 +494,45 @@ let copies = null;
 
 function notify(title, body) {
   try { if (Notification.isSupported()) new Notification({ title, body, icon: path.join(ROOT, 'build', 'icon.png') }).show(); } catch (e) { /* no notices */ }
+}
+
+let pictureChecker = null;
+
+/** Checks the pictures on web pages with the same detector, fetched with the browser's own sign-ins. */
+function setUpPictures() {
+  const web = session.fromPartition('persist:web');
+  const pictureNet = transport.electron(web);
+  pictureChecker = picturesModule.create({
+    ready: () => {
+      if (store.get().nudity === 'OFF' || !model.installed()) return false;
+      if (!detector) startDetector();
+      return detectorOk;
+    },
+    detect: (jpeg) => detect(jpeg, false),
+    hides: (level) => level >= ({ OFF: Infinity, LOW: 3, MEDIUM: 2, HIGH: 1 }[store.get().nudity] || 2),
+    fetch: async (address, pageAddress) => {
+      const headers = { 'User-Agent': web.getUserAgent(), Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' };
+      if (/^https?:/.test(pageAddress)) headers.Referer = pageAddress;
+      let res = null;
+      const timer = new Promise((r) => setTimeout(() => r(null), 10000));
+      try {
+        res = await Promise.race([pictureNet.open({ url: address, headers, from: 0, length: -1 }), timer]);
+        if (!res || res.status < 200 || res.status > 299) { if (res && res.abort) res.abort(); return null; }
+        const chunks = [];
+        let n = 0;
+        for await (const c of res.body) { n += c.length; if (n > picturesModule.MAX_BYTES) { res.abort(); return null; } chunks.push(c); }
+        return Buffer.concat(chunks);
+      } catch (e) { return null; }
+    },
+    shrink: (bytes) => {
+      const image = nativeImage.createFromBuffer(bytes);
+      if (image.isEmpty()) return null;
+      const { width, height } = image.getSize();
+      const scale = Math.min(1, picturesModule.SIZE / Math.max(width, height));
+      return (scale < 1 ? image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'good' }) : image).toJPEG(82);
+    },
+    note,
+  });
 }
 
 function setUpCopies() {
@@ -747,6 +791,7 @@ app.whenReady().then(async () => {
   registerShell();
   registerCopies();
   setUpCopies();
+  setUpPictures();
   store.onChange(settingsChanged);
   model.onChange((s) => { sendShell('model', s); if (s === 'ready') startDetector(); });
   createWindow();
