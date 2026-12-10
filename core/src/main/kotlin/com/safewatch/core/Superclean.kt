@@ -29,32 +29,32 @@ object Superclean {
         Choice("profanity", "Language", "Profanity", "Curse words and their variants", words = true, onByDefault = true),
         Choice("blasphemy", "Language", "God's name in vain", "God's or Jesus' name used as a curse or exclamation; never sincere prayer or worship", words = true, onByDefault = true),
         Choice("slurs", "Language", "Slurs and bigoted words", "Racist, sexist and other demeaning names for people", words = true, onByDefault = true),
-        Choice("sexual_talk", "Language", "Sexual references", "Sex jokes, innuendo, crude talk about bodies or sex", words = true, talk = true, onByDefault = true),
+        Choice("sexual_talk", "Language", "Sexual references", "Sex jokes, innuendo, crude talk about bodies or sex", words = true, talk = true),
         Choice("crude", "Language", "Crude and potty talk", "Toilet words and gross-out talk", words = true),
         Choice("childish", "Language", "Childish language", "Words you would not want a three-year-old to repeat: stupid, idiot, shut up, butt", words = true),
-        Choice("written", "Language", "Profanity written on screen", "Swear words on signs, phones, graffiti or titles", pictures = true, onByDefault = true),
-        Choice("suggestive", "Sex", "Sexually suggestive moments", "Sexual undertones, lustful staring, suggestive dancing", pictures = true, onByDefault = true),
-        Choice("implied_sex", "Sex", "Implied sex", "Sex just out of sight, the moments before and after, kissing with undressing", pictures = true, onByDefault = true),
-        Choice("sex", "Sex", "Sex scenes", "Sex shown, with or without nudity", pictures = true, onByDefault = true),
-        Choice("assault", "Sex", "Sexual assault", "Rape, attempted rape or molestation, shown or described", pictures = true, talk = true, onByDefault = true),
-        Choice("nudity", "Nudity", "Nudity", "Bare breasts, buttocks or genitals of anyone, however brief or partial", pictures = true, onByDefault = true),
-        Choice("implied_nudity", "Nudity", "Implied nudity", "No clothes on, with the private parts out of sight", pictures = true, onByDefault = true),
+        Choice("written", "Language", "Profanity written on screen", "Swear words on signs, phones, graffiti or titles", pictures = true),
+        Choice("suggestive", "Sex", "Sexually suggestive moments", "Sexual undertones, lustful staring, suggestive dancing", pictures = true),
+        Choice("implied_sex", "Sex", "Implied sex", "Sex just out of sight, the moments before and after, kissing with undressing", pictures = true),
+        Choice("sex", "Sex", "Sex scenes", "Sex shown on screen, with or without nudity", pictures = true, onByDefault = true),
+        Choice("assault", "Sex", "Sexual assault", "Rape, attempted rape or molestation, shown or described", pictures = true, talk = true),
+        Choice("nudity", "Nudity", "Nudity", "Bare breasts, bare buttocks or genitals. Not cleavage, low-cut or tight tops, swimwear or underwear", pictures = true, onByDefault = true),
+        Choice("implied_nudity", "Nudity", "Implied nudity", "No clothes on, with the private parts out of sight", pictures = true),
         Choice("art_nudity", "Nudity", "Nude statues and paintings", "Art that shows nudity", pictures = true),
         Choice("kissing", "Kissing", "Kissing", "Kisses on the lips, for any couple", pictures = true),
-        Choice("passionate", "Kissing", "Passionate kissing", "Making out, French kissing, sensual kissing, for any couple", pictures = true, onByDefault = true),
-        Choice("immodesty", "Immodesty", "Revealing clothing", "Lingerie and underwear, bikinis, very short or tight clothing, close-ups of chests or behinds", pictures = true, onByDefault = true),
+        Choice("passionate", "Kissing", "Passionate kissing", "Making out, French kissing, sensual kissing, for any couple", pictures = true),
+        Choice("immodesty", "Immodesty", "Revealing clothing", "Cleavage, lingerie and underwear, bikinis, very short or tight clothing, close-ups of chests or behinds", pictures = true),
         Choice("violence_talk", "Violence", "Violent descriptions and threats", "Graphic talk of violence or killing, and threats", talk = true),
         Choice("violence", "Violence", "Fighting and violence", "Punching, shooting and stabbing without blood", pictures = true),
-        Choice("graphic_violence", "Violence", "Graphic violence", "Violence with blood, wounds or broken bones", pictures = true, onByDefault = true),
-        Choice("gore", "Violence", "Gore", "Guts, severed body parts, decapitation, heavy bloodshed", pictures = true, onByDefault = true),
-        Choice("disturbing", "Violence", "Disturbing images", "Gruesome injuries, corpses, mass graves, the death of a child", pictures = true, onByDefault = true),
+        Choice("graphic_violence", "Violence", "Bloody violence", "Wounds and blood shown as people are hurt in fights, shootings and stabbings", pictures = true),
+        Choice("gore", "Violence", "Severe gore, as it happens", "Only the moment itself: a gunshot or blade into the head or neck, a throat cut open, a limb or head cut off, a body torn open, impalement. Not fighting, and not blood or bodies afterwards", pictures = true, onByDefault = true),
+        Choice("disturbing", "Violence", "Disturbing images", "Gruesome injuries, corpses, mass graves, the death of a child", pictures = true),
         Choice("animal_harm", "Violence", "Animals being hurt", "Animals hurt or killed", pictures = true),
         Choice("drinking", "Alcohol & drugs", "Drinking", "Alcohol being drunk", pictures = true),
         Choice("smoking", "Alcohol & drugs", "Smoking and vaping", "Cigarettes, cigars and vapes", pictures = true),
-        Choice("drugs", "Alcohol & drugs", "Drug use", "Illegal drugs, or medicine misused, being taken", pictures = true, onByDefault = true),
+        Choice("drugs", "Alcohol & drugs", "Drug use", "Illegal drugs, or medicine misused, being taken", pictures = true),
         Choice("drug_talk", "Alcohol & drugs", "Talk about drugs and drinking", "Talk that dwells on or makes light of drugs or getting drunk", talk = true),
-        Choice("gestures", "Other", "Vulgar gestures", "The middle finger, crotch-grabbing, mimed sex acts", pictures = true, onByDefault = true),
-        Choice("self_harm", "Other", "Self-harm and suicide", "Shown, or talked about in detail", pictures = true, talk = true, onByDefault = true),
+        Choice("gestures", "Other", "Vulgar gestures", "The middle finger, crotch-grabbing, mimed sex acts", pictures = true),
+        Choice("self_harm", "Other", "Self-harm and suicide", "Shown, or talked about in detail", pictures = true, talk = true),
         Choice("scary", "Other", "Frightening scenes", "Jump scares, monsters and intense peril that could frighten young children", pictures = true),
         Choice("bodily", "Other", "Bodily functions", "Vomiting, passing gas, toilet humour", pictures = true),
         Choice("medical", "Other", "Graphic medical scenes", "Surgery, needles going in, blood in a hospital", pictures = true),
@@ -64,21 +64,30 @@ object Superclean {
 
     fun choice(id: String): Choice? = CHOICES.firstOrNull { it.id == id }
 
-    /** Ready-made sets: everything for young children, the usual family set, or only the strongest content. */
+    /**
+     * Ready-made sets: everything for young children; the usual set (cursing, real nudity, sex and severe gore as
+     * it happens); or a broader family set that also takes out bloody violence, revealing clothing and the like.
+     */
     val PRESETS: List<Pair<String, Set<String>>> = listOf(
         "Young children" to (CHOICES.map { it.id }.toSet() - "credits" - "art_nudity"),
-        "Family" to CHOICES.filter { it.onByDefault }.map { it.id }.toSet(),
-        "Teens" to setOf("profanity", "slurs", "sex", "nudity", "assault", "gore", "drugs", "written"),
+        "Family" to (CHOICES.filter { it.onByDefault }.map { it.id }.toSet() + setOf("sexual_talk", "written", "suggestive",
+            "implied_sex", "assault", "implied_nudity", "passionate", "immodesty", "graphic_violence", "disturbing", "drugs",
+            "gestures", "self_harm")),
+        "Only the worst" to CHOICES.filter { it.onByDefault }.map { it.id }.toSet(),
     )
+
+    /** The Language choices, which the picker before each Superclean shows as their own list. */
+    val LANGUAGE: List<Choice> get() = CHOICES.filter { it.group == "Language" && !it.pictures }
 
     val DEFAULT: Set<String> = CHOICES.filter { it.onByDefault }.map { it.id }.toSet()
 
     /**
-     * What a family asked a Superclean to take out of one title. [cut]: cut scenes out rather than blur them.
+     * What a family asked a Superclean to take out of one title. [cut]: cut scenes out rather than blur them (blurring
+     * is the usual: only the moment itself is hidden, and the story carries on).
      * [autoGuide]: look up the title's Parents Guide while the video downloads, and take out the scenes it lists in
      * the sections the family's choices cover, without asking.
      */
-    data class Wishes(val remove: Set<String>, val guide: List<String> = emptyList(), val cut: Boolean = true, val autoGuide: Boolean = false) {
+    data class Wishes(val remove: Set<String>, val guide: List<String> = emptyList(), val cut: Boolean = false, val autoGuide: Boolean = false) {
         fun toJson(): String = "{\"remove\":[" + remove.joinToString(",") { Json.str(it) } + "],\"guide\":[" +
             guide.joinToString(",") { Json.str(it) } + "],\"cut\":" + cut + ",\"autoGuide\":" + autoGuide + "}"
 
@@ -94,7 +103,7 @@ object Superclean {
                 val o = try { MiniJson.parse(text ?: "") as? Map<*, *> } catch (e: Exception) { null } ?: return Wishes(DEFAULT)
                 val remove = (o["remove"] as? List<*>)?.mapNotNull { it as? String }?.toSet() ?: DEFAULT
                 val guide = (o["guide"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
-                return Wishes(remove, guide, o["cut"] != false, o["autoGuide"] == true)
+                return Wishes(remove, guide, o["cut"] == true, o["autoGuide"] == true)
             }
         }
     }
@@ -127,7 +136,8 @@ object Superclean {
             "\n\nAnswer with JSON only, no other text, in this form:\n" +
             "{\"title\":\"...\",\"year\":\"...\",\"source\":\"IMDb\",\"sections\":[{\"name\":\"Sex & Nudity\",\"severity\":\"Moderate\",\"items\":[\"...\"]}]}\n" +
             "Use these sections, in this order: Sex & Nudity; Violence & Gore; Profanity; Alcohol, Drugs & Smoking; Frightening & " +
-            "Intense Scenes. severity is None, Mild, Moderate or Severe. At most 10 items a section. If you cannot find the title, " +
+            "Intense Scenes. severity is None, Mild, Moderate or Severe. List each moment the guide describes as its own " +
+            "item, so the parent can pick exactly which ones to take out; at most 25 items a section. If you cannot find the title, " +
             "answer {\"title\":\"\",\"sections\":[]}."
 
     fun readGuide(answer: String): Guide {
@@ -160,17 +170,38 @@ object Superclean {
     const val ACROSS = 3
     const val DOWN = 3
 
-    fun pictureSystem(wishes: Wishes): String {
+    /**
+     * What Claude is asked to look for in the pictures. Only what the family chose is reported, and only while it is on
+     * screen: a killing is the blow and the wound as they happen, not the fight before or the body after. [close] is
+     * the second, closer look, at frames half a second apart around what the first look found.
+     */
+    fun pictureSystem(wishes: Wishes, close: Boolean = false): String {
         val asked = ArrayList<String>()
-        if (wishes.pictureChoices.isNotEmpty()) asked += "Report every frame that shows any of the following, which the parent chose " +
-            "to take out:\n" + wishes.pictureChoices.joinToString("\n") { "- ${it.id}: ${it.name}. ${it.detail}." }
-        if (wishes.guide.isNotEmpty()) asked += "Also report, with what set to guide, every frame of these particular scenes from " +
-            "the title's Parents Guide, which the parent asked to have taken out, from where each scene begins to where it ends:\n" +
-            wishes.guide.joinToString("\n") { "- $it" }
-        return "You help a parent make a family-safe copy of a video they own, for their children. You are shown sheets of " +
-            "frames from the video; each frame has its time printed in its top-left corner.\n\n" + asked.joinToString("\n\n") +
-            "\n\nBe careful: a missed frame is worse than an extra one. Ordinary hugs, kisses on the cheek and everyday clothing " +
-            "are not reported unless chosen above."
+        if (wishes.pictureChoices.isNotEmpty()) asked += "Report the frames that clearly show any of the following, which the " +
+            "parent chose to take out:\n" + wishes.pictureChoices.joinToString("\n") { "- ${it.id}: ${it.name}. ${it.detail}." }
+        if (wishes.guide.isNotEmpty()) asked += "Also report, with what set to guide, the frames of these particular moments from " +
+            "the title's Parents Guide, which the parent asked to have taken out. Report only the frames where the moment itself " +
+            "is on screen (for a killing or an injury, the blow, shot or cut and the wound as it happens), not the build-up " +
+            "or what comes after:\n" + wishes.guide.joinToString("\n") { "- $it" }
+        val chosen = wishes.remove
+        val leave = ArrayList<String>()
+        if ("violence" !in chosen) leave += "fighting, punches, and guns, swords or knives being used without a graphic wound on screen"
+        if ("graphic_violence" !in chosen && "disturbing" !in chosen) leave += "blood on people, clothes, walls or the floor, " +
+            "wounded or dead people lying still, and injuries seen after the fact"
+        if ("immodesty" !in chosen) leave += "cleavage, low-cut, short or tight clothing, swimwear and underwear"
+        if ("implied_nudity" !in chosen) leave += "people undressed with nothing private showing"
+        if ("kissing" !in chosen && "passionate" !in chosen) leave += "kissing and hugging"
+        if ("scary" !in chosen) leave += "scary or tense moments with nothing graphic shown"
+        val stretch = if (close) "You are shown sheets of frames from a few short stretches of the video, half a second apart " +
+            "within each stretch; each frame has its time printed in its top-left corner. A quick first look thought something " +
+            "the parent chose might be in these stretches. Look closely: report exactly the frames that show it, and leave out " +
+            "the frames before it starts and after it ends. If none really show it, report none."
+        else "You are shown sheets of frames from the video, two seconds apart; each frame has its time printed in its top-left corner."
+        return "You help a parent make a family-safe copy of a video they own. $stretch\n\n" + asked.joinToString("\n\n") +
+            (if (leave.isEmpty()) "" else "\n\nThe parent wants everything else left in, so the film still makes sense. Do not report " +
+                leave.joinToString("; ") + ", unless it is one of the particular moments listed above, and then only while that moment is on screen.") +
+            "\n\nFor nudity and sex, report any frame where it shows, however briefly. For violence and gore, report only the " +
+            "frames where it is actually happening on screen."
     }
 
     fun pictureAsk(): String =
@@ -222,6 +253,68 @@ object Superclean {
             .map { Tag(maxOf(0, it.atMs - stepMs), it.atMs + stepMs + 500, Category.SCENE, action, it.severity, Tag.SOURCE_CLAUDE) }
         return Ranges.merge(out)
     }
+
+    // ---- The closer look ----
+
+    /** Frames in each sheet of the closer look, and how far apart they are. */
+    const val CLOSE_ACROSS = 4
+    const val CLOSE_DOWN = 4
+    const val CLOSE_STEP_MS = 500L
+
+    /** A stretch longer than this has only its two ends looked at closely; its middle stays as the first look found it. */
+    const val LONGEST_CLOSE_MS = 24_000L
+    private const val CLOSE_EDGE_MS = 8_000L
+
+    /** Half a second each side of a frame: its own quarter second, and a quarter more so nothing peeks through. */
+    private const val CLOSE_PAD_MS = 500L
+
+    /**
+     * The stretches worth a closer look: each moment the first look flagged (of a kind the family chose), from the
+     * frame before it to the frame after, joined where they touch.
+     */
+    fun stretches(flags: List<Flag>, stepMs: Long, wishes: Wishes): List<LongRange> {
+        val out = ArrayList<LongRange>()
+        for (f in flags.filter { f -> choice(f.what) == null || f.what in wishes.remove }.sortedBy { it.atMs }) {
+            val r = maxOf(0, f.atMs - stepMs)..(f.atMs + stepMs)
+            val last = out.lastOrNull()
+            if (last != null && r.first <= last.last) out[out.size - 1] = last.first..maxOf(last.last, r.last) else out += r
+        }
+        return out
+    }
+
+    /** The times to look at closely in a stretch: every half second, or for a long stretch, its two ends. */
+    fun closeTimes(stretch: LongRange, durationMs: Long): List<Long> {
+        val end = minOf(stretch.last, maxOf(0, durationMs - 1))
+        fun every(from: Long, to: Long) = generateSequence(from) { it + CLOSE_STEP_MS }.takeWhile { it <= to }.toList()
+        return if (end - stretch.first <= LONGEST_CLOSE_MS) every(stretch.first, end)
+        else every(stretch.first, stretch.first + CLOSE_EDGE_MS) + every(end - CLOSE_EDGE_MS, end)
+    }
+
+    /** The middle of a long stretch, which is taken out as the first look found it without a closer look. */
+    fun middle(stretch: LongRange): LongRange? =
+        if (stretch.last - stretch.first <= LONGEST_CLOSE_MS) null else (stretch.first + CLOSE_EDGE_MS)..(stretch.last - CLOSE_EDGE_MS)
+
+    /**
+     * What to take out once the closer look is done. A frame the closer look flagged stands for a quarter of a second
+     * each side, with a little to spare; frames next to each other join. [whole] are stretches taken out as the first
+     * look found them: the middles of long ones, and any the closer look could not be asked about.
+     */
+    fun closeScenes(flags: List<Flag>, wishes: Wishes, whole: List<LongRange> = emptyList()): List<Tag> {
+        val action = if (wishes.cut) Action.SKIP else Action.BLUR
+        val out = flags
+            .filter { f -> choice(f.what) == null || f.what in wishes.remove }
+            .map { Tag(maxOf(0, it.atMs - CLOSE_PAD_MS), it.atMs + CLOSE_PAD_MS, Category.SCENE, action, it.severity, Tag.SOURCE_CLAUDE) } +
+            whole.map { Tag(it.first, it.last, Category.SCENE, action, 3, Tag.SOURCE_CLAUDE) }
+        return Ranges.merge(out.sortedBy { it.startMs })
+    }
+
+    /** What each moment the closer look flagged is, for the list a viewer can read. */
+    fun closeRemovals(flags: List<Flag>, wishes: Wishes): List<Removal> = flags
+        .filter { f -> choice(f.what) == null || f.what in wishes.remove }
+        .map { f ->
+            val name = choice(f.what)?.name ?: if (f.what == "guide") "From the Parents Guide" else f.what.replaceFirstChar { it.uppercase() }
+            Removal(maxOf(0, f.atMs - CLOSE_PAD_MS), f.atMs + CLOSE_PAD_MS, Removal.Kind.SCENE, name, f.note, "Claude")
+        }
 
     // ---- Reading the captions ----
 
@@ -286,10 +379,11 @@ object Superclean {
         return (seconds * 1000).toLong()
     }
 
-    /** The time printed on a frame. */
-    fun label(ms: Long): String {
+    /** The time printed on a frame; [tenths] for the closer look's frames, half a second apart ("0:12:34.5"). */
+    fun label(ms: Long, tenths: Boolean = false): String {
         val s = ms / 1000
-        return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+        val whole = String.format(java.util.Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+        return if (tenths) whole + "." + (ms % 1000) / 100 else whole
     }
 
     /**

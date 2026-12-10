@@ -93,28 +93,31 @@ object Ranges {
     }
 
     /**
-     * Turns scan samples into tags. Each sample is a time and the level found
-     * there (0 for nothing). Hits closer together than two steps become one
-     * range, widened by one step on each side to cover the frames between samples.
+     * Turns scan samples into tags. Each sample is a time and the level found there (0 for nothing). Each level
+     * gets its own stretches: hits at or above it closer together than two steps become one, padded by a step on
+     * each side. So a long stretch of underwear (level 1) with one bare moment (level 2) in it is, at a strictness
+     * that only hides bare skin, hidden only around that moment.
      */
     fun fromSamples(samples: List<Pair<Long, Int>>, stepMs: Long, category: Category, action: Action): List<Tag> {
+        val sorted = samples.sortedBy { it.first }
         val out = ArrayList<Tag>()
-        var start = -1L
-        var end = -1L
-        var level = 0
-        fun flush() {
-            if (start >= 0) out += Tag(maxOf(0, start - stepMs), end + stepMs, category, action, level, Tag.SOURCE_SCAN)
-            start = -1
-            level = 0
+        for (level in 1..3) {
+            var start = -1L
+            var end = -1L
+            fun flush() {
+                if (start >= 0) out += Tag(maxOf(0, start - stepMs), end + stepMs, category, action, level, Tag.SOURCE_SCAN)
+                start = -1
+            }
+            for ((time, found) in sorted) {
+                if (found < level) continue
+                if (start >= 0 && time - end > 2 * stepMs) flush()
+                if (start < 0) start = time
+                end = time
+            }
+            flush()
         }
-        for ((time, found) in samples.sortedBy { it.first }) {
-            if (found <= 0) continue
-            if (start >= 0 && time - end > 2 * stepMs) flush()
-            if (start < 0) start = time
-            end = time
-            level = maxOf(level, found)
-        }
-        flush()
-        return out
+        // A stretch already covered by a stronger one of the same span adds nothing.
+        return out.filter { t -> out.none { o -> o.level > t.level && o.startMs <= t.startMs && o.endMs >= t.endMs } }
+            .sortedWith(compareBy({ it.startMs }, { -it.level }))
     }
 }

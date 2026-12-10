@@ -201,7 +201,10 @@ PY
   sleep 10
   tap "More";             sleep 1
   tap "Send to TV";       shot 22c-send-superclean 3
-  tap "Superclean to TV"; shot 22d-superclean-started 1   # one tap: it starts in the background
+  tap "Superclean to TV"; shot 22d-superclean-picker 12  # the picker: language, and the Parents Guide once Claude has read it
+  tap_scrolling "A man is shot by a robot at the end of the film; no blood is shown."; shot 22d2-picked 1
+  tap_scrolling "Review and Superclean"; shot 22d3-review 2
+  tap "APPROVE AND START"; shot 22d4-superclean-started 3
   home;                   sleep 4; shot 22e-home-scrubbing 1
   sleep 20;               shot 22f-home-scrubbing-later 1
   for i in $(seq 1 60); do

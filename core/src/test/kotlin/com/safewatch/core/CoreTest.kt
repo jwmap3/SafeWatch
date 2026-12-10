@@ -176,9 +176,19 @@ class SubtitleTest {
         val samples = listOf(0L to 0, 1000L to 2, 2000L to 3, 3000L to 0, 4000L to 2, 9000L to 1, 10000L to 0)
         val tags = Ranges.fromSamples(samples, 1000, Category.NUDITY, Action.BLUR)
         assertEquals(listOf(
-            Tag(0, 5000, Category.NUDITY, Action.BLUR, 3, Tag.SOURCE_SCAN),
+            Tag(0, 5000, Category.NUDITY, Action.BLUR, 2, Tag.SOURCE_SCAN),
+            Tag(1000, 3000, Category.NUDITY, Action.BLUR, 3, Tag.SOURCE_SCAN),
             Tag(8000, 10000, Category.NUDITY, Action.BLUR, 1, Tag.SOURCE_SCAN),
         ), tags)
+    }
+
+    @Test fun underwearAroundABareMomentIsOnlyHiddenAtHigh() {
+        // Twenty seconds of underwear with one bare moment in the middle.
+        val samples = (0L..20L).map { it * 1000 to if (it == 10L) 2 else 1 }
+        val tags = Ranges.fromSamples(samples, 1000, Category.NUDITY, Action.BLUR)
+        val medium = tags.filter { Strictness.MEDIUM.filters(it.level) }
+        assertEquals(listOf(Tag(9000, 11000, Category.NUDITY, Action.BLUR, 2, Tag.SOURCE_SCAN)), medium)
+        assertTrue(tags.any { it.level == 1 && it.startMs == 0L && it.endMs == 21000L })
     }
 }
 
@@ -891,6 +901,47 @@ class SupercleanTest {
         assertTrue(Superclean.CHOICES.all { it.group in Superclean.GROUPS && (it.pictures || it.words || it.talk) })
         assertTrue(Superclean.PRESETS.all { (_, ids) -> ids.all { Superclean.choice(it) != null } })
         assertEquals(Superclean.CHOICES.size, Superclean.CHOICES.map { it.id }.toSet().size)
+    }
+
+    @Test fun theUsualIsOnlyTheWorstAndBlurred() {
+        assertEquals(setOf("profanity", "blasphemy", "slurs", "sex", "nudity", "gore"), Superclean.DEFAULT)
+        assertFalse(Superclean.Wishes(Superclean.DEFAULT).cut)
+        assertFalse(Superclean.Wishes.fromJson("{\"remove\":[\"gore\"]}").cut)
+        assertTrue(Superclean.Wishes.fromJson("{\"remove\":[\"gore\"],\"cut\":true}").cut)
+        assertEquals(listOf("profanity", "blasphemy", "slurs", "sexual_talk", "crude", "childish"), Superclean.LANGUAGE.map { it.id })
+        // With the usual choices, Claude is told to leave in fights, blood afterwards and low-cut tops.
+        val usual = Superclean.pictureSystem(Superclean.Wishes(Superclean.DEFAULT))
+        assertTrue(usual.contains("Do not report fighting"), usual)
+        assertTrue(usual.contains("blood on people") && usual.contains("cleavage"), usual)
+        // Chosen, they are no longer left in.
+        val broad = Superclean.pictureSystem(Superclean.Wishes(Superclean.DEFAULT + "immodesty" + "graphic_violence"))
+        assertFalse(broad.contains("cleavage, low-cut, short or tight clothing"), broad)
+        assertFalse(broad.contains("blood on people"), broad)
+        assertTrue(Superclean.pictureSystem(Superclean.Wishes(Superclean.DEFAULT), close = true).contains("half a second apart"))
+    }
+
+    @Test fun theCloserLookKeepsOnlyTheMoment() {
+        val wishes = Superclean.Wishes(Superclean.DEFAULT)
+        val first = listOf(Superclean.Flag(40_000, "gore", 3), Superclean.Flag(42_000, "gore", 3),
+            Superclean.Flag(90_000, "kissing", 1), Superclean.Flag(200_000, "nudity", 2))
+        // Kissing was not chosen; the two gore frames touch and become one place to look again.
+        assertEquals(listOf(38_000L..44_000L, 198_000L..202_000L), Superclean.stretches(first, 2000, wishes))
+        val times = Superclean.closeTimes(38_000L..44_000L, 3_600_000)
+        assertEquals(13, times.size)
+        assertEquals(listOf(38_000L, 38_500L), times.take(2))
+        // A long stretch: only its ends, and its middle is kept out as first found.
+        val long = 100_000L..160_000L
+        assertEquals(34, Superclean.closeTimes(long, 3_600_000).size)
+        assertEquals(108_000L..152_000L, Superclean.middle(long))
+        assertEquals(null, Superclean.middle(38_000L..44_000L))
+        // The closer look saw the shot in two frames, and nothing at all where the nudity seemed to be.
+        val close = listOf(Superclean.Flag(41_000, "gore", 3), Superclean.Flag(41_500, "gore", 3))
+        val tags = Superclean.closeScenes(close, wishes)
+        assertEquals(listOf(Tag(40_500, 42_000, Category.SCENE, Action.BLUR, 3, Tag.SOURCE_CLAUDE)), tags)
+        val withWhole = Superclean.closeScenes(close, wishes, listOf(108_000L..152_000L))
+        assertEquals(2, withWhole.size)
+        assertEquals("0:00:41.5", Superclean.label(41_500, tenths = true))
+        assertEquals(41_500L, Superclean.time("0:00:41.5"))
     }
 
     @Test fun readsAParentsGuide() {

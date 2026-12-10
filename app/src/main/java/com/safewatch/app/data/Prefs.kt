@@ -160,26 +160,32 @@ object Prefs {
 
     fun setClaudeModel(ctx: Context, model: String) = prefs(ctx).edit().putString("claudeModel", model).apply()
 
-    /** What Superclean takes out unless changed for a title, by [com.safewatch.core.Superclean.Choice.id]. */
-    fun supercleanChoices(ctx: Context): Set<String> =
-        prefs(ctx).getStringSet("supercleanChoices", null)?.toSet() ?: com.safewatch.core.Superclean.DEFAULT
+    /**
+     * What Superclean takes out unless changed for a title, by [com.safewatch.core.Superclean.Choice.id]. Choices saved
+     * before Superclean was narrowed to the worst moments are set back to the new usual ones once, and scenes are
+     * blurred rather than cut, so nothing saved from the broader version keeps taking out more than is wanted.
+     */
+    fun supercleanChoices(ctx: Context): Set<String> {
+        narrowSuperclean(ctx)
+        return prefs(ctx).getStringSet("supercleanChoices", null)?.toSet() ?: com.safewatch.core.Superclean.DEFAULT
+    }
 
     fun setSupercleanChoices(ctx: Context, ids: Set<String>) = prefs(ctx).edit().putStringSet("supercleanChoices", ids).apply()
 
-    /** Whether Superclean cuts scenes out (true) or blurs them (false). */
-    fun supercleanCut(ctx: Context): Boolean = prefs(ctx).getBoolean("supercleanCut", true)
+    /** Whether Superclean cuts scenes out (true) or blurs them (false, the usual). */
+    fun supercleanCut(ctx: Context): Boolean {
+        narrowSuperclean(ctx)
+        return prefs(ctx).getBoolean("supercleanCut", false)
+    }
 
     fun setSupercleanCut(ctx: Context, cut: Boolean) = prefs(ctx).edit().putBoolean("supercleanCut", cut).apply()
 
-    /** Whether tapping Superclean first opens the title's page to review everything, instead of starting at once. */
-    fun supercleanReview(ctx: Context): Boolean = prefs(ctx).getBoolean("supercleanReview", false)
-
-    fun setSupercleanReview(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("supercleanReview", on).apply()
-
-    /** Whether Claude looks up each title's IMDb Parents Guide first, so its scenes can be chosen too. */
-    fun supercleanGuide(ctx: Context): Boolean = prefs(ctx).getBoolean("supercleanGuide", true)
-
-    fun setSupercleanGuide(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("supercleanGuide", on).apply()
+    private fun narrowSuperclean(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getInt("supercleanVersion", 0) >= 2) return
+        p.edit().remove("supercleanChoices").remove("supercleanCut").remove("supercleanReview").remove("supercleanGuide")
+            .putInt("supercleanVersion", 2).apply()
+    }
 
     /** Whether the app opens with its short animation (the sunlit leaf falling into place). */
     fun openingAnimation(ctx: Context): Boolean = prefs(ctx).getBoolean("openingAnimation", true)

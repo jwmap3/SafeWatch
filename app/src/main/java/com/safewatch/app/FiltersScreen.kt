@@ -553,7 +553,7 @@ class FiltersScreen(private val activity: MainActivity) {
         header("Superclean")
         val claudeKey = Prefs.claudeKey(ctx)
         val claudeModel = Prefs.claudeModel(ctx)
-        column.addView(Ui.subtitle(ctx, "Claude goes through a movie and takes out what you choose."))
+        column.addView(Ui.subtitle(ctx, "Claude goes through a movie and takes out what you pick."))
 
         column.addView(Ui.sectionHeader(ctx, "Choices"))
         column.addView(Ui.card(ctx).apply {
@@ -569,11 +569,9 @@ class FiltersScreen(private val activity: MainActivity) {
                     Prefs.setSupercleanCut(ctx, it == 0)
                 }, LinearLayout.LayoutParams(Ui.dp(ctx, 170), -2))
             })
-            addView(Ui.divider(ctx))
-            addView(Ui.switchRow(ctx, "Use the IMDb Parents Guide", Prefs.supercleanGuide(ctx)) { Prefs.setSupercleanGuide(ctx, it) })
-            addView(Ui.divider(ctx))
-            addView(Ui.switchRow(ctx, "Review before each one", Prefs.supercleanReview(ctx)) { Prefs.setSupercleanReview(ctx, it) })
         })
+        column.addView(Ui.caption(ctx, "The usual: cursing, real nudity, sex, and severe gore only while it happens. Before " +
+            "each Superclean, the movie's IMDb Parents Guide is listed so you can pick exactly which moments go."))
 
         column.addView(Ui.sectionHeader(ctx, "Keep scrubbed movies"))
         column.addView(Ui.card(ctx).apply {

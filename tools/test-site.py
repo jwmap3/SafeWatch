@@ -51,6 +51,9 @@ def answer(request):
                     {"type": "web_search_result", "url": "https://www.imdb.com/title/tt2285752/parentalguide/",
                      "title": "Tears of Steel (2012) - Parents guide - IMDb", "encrypted_content": "made-up", "page_age": None}]}]}
         return text("Here it is:\n" + json.dumps(GUIDE))
+    if "half a second apart" in system:
+        # The closer look: only the shot itself, so the blur is a second or so, not the whole stretch.
+        return text(json.dumps({"flagged": [{"time": "0:00:10.5", "what": "guide", "severity": 2, "note": "the shot itself"}]}))
     if "frames" in system:
         # Kissing was not chosen (the usual choices), so the app should leave it; the Parents Guide moment goes.
         return text(json.dumps({"flagged": [{"time": "0:00:04", "what": "kissing", "severity": 1, "note": "two people kissing"},

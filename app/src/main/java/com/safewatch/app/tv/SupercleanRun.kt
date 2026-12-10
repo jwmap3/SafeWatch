@@ -24,8 +24,10 @@ import kotlin.math.ceil
 /**
  * A Superclean: on top of the phone's own checks, Claude looks at the video's pictures (small frames, two
  * seconds apart, nine to a sheet) and reads its captions, and says where the things the family chose to take
- * out are, including the scenes they ticked from the title's Parents Guide. Used only when the viewer asks
- * for it, with their own Anthropic API key, billed to their Anthropic account.
+ * out are, including the moments they picked from the title's Parents Guide. Then it takes a closer look at
+ * each place it found something, half a second at a time, so only the moment itself is blurred and anything
+ * that turns out not to be it is left in. Used only when the viewer asks for it, with their own Anthropic API
+ * key, billed to their Anthropic account.
  */
 class SupercleanRun(
     private val context: Context,
@@ -101,17 +103,80 @@ class SupercleanRun(
                     "Claude has answered ${answered.get()} of ${batches.size}")
                 flags += f.get()
             }
+            if (keyRefused) {
+                found += Superclean.removals(flags, step, wishes)
+                return Superclean.scenes(flags, step, wishes)
+            }
+            return closer(retriever, flags, step, durationMs, pool)
         } finally {
             pool.shutdownNow()
             try { retriever.release() } catch (e: Exception) { /* already released */ }
         }
-        found += Superclean.removals(flags, step, wishes)
-        return Superclean.scenes(flags, step, wishes)
     }
 
-    /** Nine frames in a grid, each with its time printed on it, as one JPEG. */
-    private fun sheetOf(retriever: MediaMetadataRetriever, times: List<Long>): ByteArray {
-        val sheet = Bitmap.createBitmap(CELL_W * Superclean.ACROSS, CELL_H * Superclean.DOWN, Bitmap.Config.ARGB_8888)
+    /**
+     * The closer look: each place the first look flagged, at frames half a second apart, sixteen to a sheet. Only
+     * the frames Claude flags again are taken out, so a blur lasts as long as the moment itself, and a place that
+     * turns out to have nothing in it stays in. A place Claude could not be asked about stays out, as first found.
+     */
+    private fun closer(retriever: MediaMetadataRetriever, first: List<Superclean.Flag>, step: Long, durationMs: Long,
+                       pool: java.util.concurrent.ExecutorService): List<Tag> {
+        val stretches = Superclean.stretches(first, step, wishes)
+        if (stretches.isEmpty()) return emptyList()
+        // Stretches go together into calls of up to six sheets, so each call's answer belongs to known stretches.
+        val perSheet = Superclean.CLOSE_ACROSS * Superclean.CLOSE_DOWN
+        val calls = ArrayList<List<LongRange>>()
+        var current = ArrayList<LongRange>()
+        var frames = 0
+        for (s in stretches) {
+            val n = Superclean.closeTimes(s, durationMs).size
+            if (current.isNotEmpty() && frames + n > perSheet * CLOSE_SHEETS_PER_CALL) { calls += current; current = ArrayList(); frames = 0 }
+            current += s
+            frames += n
+        }
+        if (current.isNotEmpty()) calls += current
+        val system = Superclean.pictureSystem(wishes, close = true)
+        val flags = ArrayList<Superclean.Flag>()
+        val whole = ArrayList<LongRange>(stretches.mapNotNull { Superclean.middle(it) })
+        val pending = ArrayList<Pair<List<LongRange>, java.util.concurrent.Future<List<Superclean.Flag>?>>>()
+        val answered = java.util.concurrent.atomic.AtomicInteger(0)
+        fun collect(job: Pair<List<LongRange>, java.util.concurrent.Future<List<Superclean.Flag>?>>) {
+            val got = job.second.get()
+            if (got == null) whole += job.first else flags += got
+        }
+        calls.forEachIndexed { i, group ->
+            check()
+            report("Check 2 of 2: Claude is taking a closer look", i * 100 / calls.size,
+                "${stretches.size} ${if (stretches.size == 1) "place" else "places"} to look at again, half a second at a time · " +
+                    "Claude has answered ${answered.get()} of ${calls.size}")
+            val times = group.flatMap { Superclean.closeTimes(it, durationMs) }
+            val sheets = times.chunked(perSheet).map { sheetOf(retriever, it, Superclean.CLOSE_ACROSS, Superclean.CLOSE_DOWN) }
+            pending += group to pool.submit(Callable<List<Superclean.Flag>?> {
+                if (keyRefused) null
+                else {
+                    val parts = sheets.map { ClaudeApi.Part.Jpeg(it) } + ClaudeApi.Part.Text(Superclean.pictureAsk())
+                    ask(system, parts, 3000)?.let { Superclean.readFlags(it) }.also { answered.incrementAndGet() }
+                }
+            })
+            while (pending.size > 3) collect(pending.removeAt(0))
+        }
+        pending.forEach { collect(it) }
+        // Kept in only when the first look saw it but the closer look did not.
+        val kept = stretches.count { s -> flags.none { it.atMs in s } && whole.none { it.first >= s.first && it.last <= s.last } }
+        Log.i("SafeWatch", "superclean: closer look at ${stretches.size} places: ${flags.size} frames to take out, $kept left in after all")
+        found += Superclean.closeRemovals(flags, wishes)
+        found += whole.map { r ->
+            val f = first.firstOrNull { it.atMs in r } ?: first.minByOrNull { minOf(Math.abs(it.atMs - r.first), Math.abs(it.atMs - r.last)) }
+            val name = f?.let { Superclean.choice(it.what)?.name } ?: if (f?.what == "guide") "From the Parents Guide" else "A scene"
+            com.safewatch.core.Removal(r.first, r.last, com.safewatch.core.Removal.Kind.SCENE, name, f?.note.orEmpty(), "Claude")
+        }
+        return Superclean.closeScenes(flags, wishes, whole)
+    }
+
+    /** Frames in a grid ([across] by [down]), each with its time printed on it, as one JPEG. */
+    private fun sheetOf(retriever: MediaMetadataRetriever, times: List<Long>, across: Int = Superclean.ACROSS,
+                        down: Int = Superclean.DOWN): ByteArray {
+        val sheet = Bitmap.createBitmap(CELL_W * across, CELL_H * down, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(sheet)
         canvas.drawColor(Color.BLACK)
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -122,8 +187,8 @@ class SupercleanRun(
         val back = Paint().apply { color = Color.argb(200, 0, 0, 0) }
         val line = Paint().apply { color = Color.rgb(60, 60, 60) }
         times.forEachIndexed { i, t ->
-            val left = (i % Superclean.ACROSS) * CELL_W
-            val top = (i / Superclean.ACROSS) * CELL_H
+            val left = (i % across) * CELL_W
+            val top = (i / across) * CELL_H
             val frame = try {
                 retriever.getScaledFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST, CELL_W, CELL_H)
             } catch (e: Exception) { null }
@@ -137,7 +202,7 @@ class SupercleanRun(
                 canvas.drawBitmap(frame, null, Rect(x, y, x + w, y + h), null)
                 frame.recycle()
             }
-            val label = Superclean.label(t)
+            val label = Superclean.label(t, tenths = across == Superclean.CLOSE_ACROSS)
             canvas.drawRect(left.toFloat(), top.toFloat(), left + text.measureText(label) + 10f, top + 24f, back)
             canvas.drawText(label, left + 5f, top + 19f, text)
             canvas.drawRect(left.toFloat(), top.toFloat(), left + 1f, top + CELL_H.toFloat(), line)
@@ -195,6 +260,7 @@ class SupercleanRun(
         private const val CELL_W = 320
         private const val CELL_H = 180
         private const val SHEETS_PER_CALL = 10
+        private const val CLOSE_SHEETS_PER_CALL = 6
         private const val LINES_PER_CALL = 250
 
         /**
@@ -220,8 +286,8 @@ class SupercleanRun(
             val sheets = ceil(durationMs.toDouble() / stepFor(durationMs) / (Superclean.ACROSS * Superclean.DOWN))
             val calls = ceil(sheets / SHEETS_PER_CALL)
             // A 960 by 540 sheet is 35 by 20 tiles of 28 pixels: 700 tokens. The list of choices adds about 1,200
-            // a call; captions roughly 15,000 an hour.
-            val read = sheets * 700 + calls * 1_200 + durationMs / 3_600_000.0 * 18_000
+            // a call; captions roughly 15,000 an hour; the closer look about 25 sheets of 1,280 by 720 an hour.
+            val read = sheets * 700 + calls * 1_200 + durationMs / 3_600_000.0 * (18_000 + 25 * 1_300)
             val written = calls * 300 + durationMs / 3_600_000.0 * 2_500
             return if (model == ClaudeApi.HAIKU) read * 0.10 / 1e6 + written * 0.50 / 1e6 else read * 2.0 / 1e6 + written * 10.0 / 1e6
         }

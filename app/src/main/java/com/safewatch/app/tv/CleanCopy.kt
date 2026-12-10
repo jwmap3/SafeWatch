@@ -299,12 +299,15 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         // Nudity, from checking the pictures, unless this video was checked before.
         if (settings.nudity != Strictness.OFF && tags.none { it.source == Tag.SOURCE_SCAN }) {
             share(if (superclean) 25 else 35, if (superclean) 35 else 55)
-            scanStep = if (superclean) "Check 1 of 2: the phone looks for nudity (Claude checks all your other choices next)" else "Checking the pictures for nudity"
+            scanStep = if (superclean) "Check 1 of 2: the phone looks for nudity (Claude checks what you picked next)" else "Checking the pictures for nudity"
             val found = scan(input, durationMs)
             if (found == null) notes += "nudity detection is not set up, so nothing was blurred"
             else {
-                tags += found
-                removals += found.map { com.safewatch.core.Removal(it.startMs, it.endMs, com.safewatch.core.Removal.Kind.SCENE, nudityName(it.level), "", "the nudity detector") }
+                // In a Superclean, cleavage, swimwear and underwear (level 1) stay in unless the family chose
+                // Revealing clothing; bare skin is still hidden.
+                val partial = !superclean || asked?.remove?.contains("immodesty") == true
+                tags += found.filter { partial || it.level >= 2 }
+                removals += found.filter { partial || it.level >= 2 }.map { com.safewatch.core.Removal(it.startMs, it.endMs, com.safewatch.core.Removal.Kind.SCENE, nudityName(it.level), "", "the nudity detector") }
                 val kept = TagStore.load(context, source.key).filter { it.source != Tag.SOURCE_SCAN }
                 TagStore.save(context, source.key, source.title, kept + found) // the live player benefits too
             }

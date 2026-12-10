@@ -25,9 +25,10 @@ import com.safewatch.core.ClaudeApi
 import com.safewatch.core.Superclean
 
 /**
- * Superclean for one title: Claude looks up its IMDb Parents Guide, the family ticks the scenes it warns of
- * that they want out, adjusts their usual choices for this title if they like, and the clean copy is made
- * with Claude taking out all of it.
+ * Superclean for one title, picked before anything is taken out: the language to mute, and the moments its IMDb
+ * Parents Guide warns of, section by section, which Claude looks up as soon as this opens. Nothing in the guide
+ * is ticked to start with; the family taps what they want gone. Their usual picture choices (real nudity, sex and
+ * severe gore as it happens) still apply and can be changed for this title.
  */
 @UnstableApi
 class SupercleanActivity : AppCompatActivity() {
@@ -69,7 +70,7 @@ class SupercleanActivity : AppCompatActivity() {
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(body)
         setContentView(page)
-        if (Lookup.key != source.key + source.title && Prefs.supercleanGuide(this)) lookUp()
+        if (Lookup.key != source.key + source.title) lookUp()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -95,11 +96,12 @@ class SupercleanActivity : AppCompatActivity() {
 
     private fun show() {
         body.removeAllViews()
+        showLanguage()
         showGuide()
 
-        body.addView(Ui.sectionHeader(this, "Also take out"))
+        body.addView(Ui.sectionHeader(this, "Always looked for"))
         body.addView(Ui.card(this).apply {
-            addView(Ui.row(this@SupercleanActivity, "What Superclean takes out", SupercleanChoices.summary(remove)) {
+            addView(Ui.row(this@SupercleanActivity, "Pictures", pictureSummary()) {
                 SupercleanChoices.edit(this@SupercleanActivity, "For this title", remove) { remove = it; show() }
             })
             addView(Ui.divider(this@SupercleanActivity))
@@ -108,7 +110,7 @@ class SupercleanActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams(Ui.dp(context, 180), -2))
             })
         })
-        body.addView(Ui.caption(this, "Changes here are for this title only."))
+        body.addView(Ui.caption(this, "Blur hides only the moment itself; the story carries on. Changes here are for this title only."))
 
         body.addView(Ui.actionButton(this, if (replaces == null) "Review and Superclean" else "Review and Superclean again") { start() }.apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(context, 28) }
@@ -116,6 +118,54 @@ class SupercleanActivity : AppCompatActivity() {
         val model = Prefs.claudeModel(this)
         body.addView(Ui.caption(this, "About ${SupercleanRun.costText(3_600_000L, model)} an hour of video with " +
             (if (model == ClaudeApi.HAIKU) "Haiku" else "Sonnet") + ". Keeps going with the phone locked."))
+    }
+
+    /** The kinds of language to mute, ticked as in Settings; changes are for this title only. */
+    private fun showLanguage() {
+        body.addView(Ui.sectionHeader(this, "Language"))
+        body.addView(Ui.card(this).apply {
+            Superclean.LANGUAGE.forEachIndexed { i, choice ->
+                if (i > 0) addView(Ui.divider(this@SupercleanActivity))
+                val box = CheckBox(context).apply {
+                    isChecked = choice.id in remove
+                    buttonTintList = tint()
+                    contentDescription = choice.name
+                    setOnCheckedChangeListener { _, on -> remove = if (on) remove + choice.id else remove - choice.id }
+                }
+                addView(tickRow(choice.name, choice.detail, box))
+            }
+        })
+        body.addView(Ui.caption(this, "Muted from the captions."))
+    }
+
+    /** The picture choices in a few words: "Nudity, Sex scenes, Severe gore" or "5 kinds". */
+    private fun pictureSummary(): String {
+        val picked = Superclean.CHOICES.filter { it.pictures && it.id in remove }
+        return when {
+            picked.isEmpty() -> "None"
+            picked.size <= 3 -> picked.joinToString(", ") { it.name.substringBefore(",") }
+            else -> "${picked.size} kinds"
+        }
+    }
+
+    private fun tint() = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+        intArrayOf(Ui.color(this, R.color.accent), Ui.color(this, R.color.text_secondary)))
+
+    /** A line with a name, a smaller line under it, and a tick box at the end; tapping anywhere ticks it. */
+    private fun tickRow(name: String, detail: String?, box: CheckBox) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply { text = name; textSize = 15f; setTextColor(Ui.color(context, R.color.text)) })
+            if (!detail.isNullOrEmpty()) addView(TextView(context).apply {
+                text = detail; textSize = 12f; setTextColor(Ui.color(context, R.color.text_secondary))
+            })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(box)
+        foreground = Ui.ripple(context)
+        setOnClickListener { box.toggle() }
     }
 
     /** The title's Parents Guide: being looked up, found (a list to tick), or not found. */
@@ -167,14 +217,12 @@ class SupercleanActivity : AppCompatActivity() {
     }
 
     private fun showGuideItems(guide: Superclean.Guide) {
-        if (Lookup.ticked == null) {
-            // At first, a section's scenes are ticked when the usual choices cover that kind of thing.
-            Lookup.ticked = LinkedHashSet(guide.sections.filter { Superclean.sectionWanted(it.name, remove) }
-                .flatMap { s -> s.items.map { item(s, it) } })
-        }
+        // Nothing is ticked to start with: the family taps exactly what they want gone.
+        if (Lookup.ticked == null) Lookup.ticked = LinkedHashSet()
         val ticked = Lookup.ticked!!
         if (guide.title.isNotEmpty()) body.addView(Ui.caption(this,
-            "Found: ${guide.title}" + (if (guide.year.isNotEmpty()) " (${guide.year})" else "") + ". Tick what you want taken out.").apply {
+            "Found: ${guide.title}" + (if (guide.year.isNotEmpty()) " (${guide.year})" else "") + ". Tap each moment you want " +
+                "gone and Claude will look for it. Only the moment itself is blurred.").apply {
             setPadding(paddingLeft, 0, paddingRight, Ui.dp(context, 10))
         })
         for (section in guide.sections) {
@@ -208,24 +256,12 @@ class SupercleanActivity : AppCompatActivity() {
                     addView(Ui.divider(this@SupercleanActivity))
                     val box = CheckBox(context).apply {
                         isChecked = id in ticked
-                        buttonTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                            intArrayOf(Ui.color(context, R.color.accent), Ui.color(context, R.color.text_secondary)))
+                        buttonTintList = tint()
+                        contentDescription = line
                         setOnCheckedChangeListener { _, on -> if (on) ticked += id else ticked -= id }
                     }
                     boxes += box
-                    addView(LinearLayout(context).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(Ui.dp(context, 16), Ui.dp(context, 8), Ui.dp(context, 10), Ui.dp(context, 8))
-                        addView(TextView(context).apply {
-                            text = line
-                            textSize = 15f
-                            setTextColor(Ui.color(context, R.color.text))
-                        }, LinearLayout.LayoutParams(0, -2, 1f))
-                        addView(box)
-                        foreground = Ui.ripple(context)
-                        setOnClickListener { box.toggle() }
-                    })
+                    addView(tickRow(line, null, box))
                 }
                 addView(Ui.divider(this@SupercleanActivity))
                 addView(Ui.row(this@SupercleanActivity, "Tick all", chevron = false) {
@@ -425,9 +461,8 @@ class SupercleanActivity : AppCompatActivity() {
         }
 
         /**
-         * One tap: Superclean what is playing with the choices already made in Settings, straight away, in the
-         * background. The video is downloaded and Claude goes through it while the viewer carries on; Home shows how
-         * far it has got, under Your Scrubbed Movies. [whyNot] says why there is nothing here that can be saved.
+         * Superclean what is playing: opens the picker for it, where the language to mute and the moments from its
+         * Parents Guide are chosen before anything starts. [whyNot] says why there is nothing here that can be saved.
          */
         fun start(ctx: Context, source: CleanSource?, whyNot: String? = null) {
             if (source == null) {
@@ -436,46 +471,9 @@ class SupercleanActivity : AppCompatActivity() {
                     .setPositiveButton("OK", null).show()
                 return
             }
-            if (Prefs.claudeKey(ctx).isEmpty()) return askForKey(ctx)
-            if (Prefs.supercleanReview(ctx)) return open(ctx, source)
-            val wishes = Superclean.Wishes(Prefs.supercleanChoices(ctx), cut = Prefs.supercleanCut(ctx), autoGuide = Prefs.supercleanGuide(ctx))
-            if (wishes.remove.isEmpty() && !wishes.autoGuide) {
-                Ui.toast(ctx, "Choose what Superclean takes out in Settings > Superclean")
-                return
-            }
-            val waiting = TvState.job?.let { it.made == null && it.error == null } == true
             com.safewatch.app.data.FilterLog.add("superclean asked: ${source.title} | ${source.address.take(160)}" +
                 (if (source.stream.isNotEmpty()) " | ${source.stream} stream" else "") + " | from ${source.referrer.take(80)}")
-            if (!waiting) {
-                // Shown on Home at once, before the background work has even begun.
-                TvState.job = TvState.Job(source.title, "Starting", -1)
-                TvState.changed()
-            }
-            TvState.serviceAnswered = false
-            try {
-                TvService.prepare(ctx, source.copy(superclean = wishes.toJson()))
-            } catch (e: Exception) {
-                com.safewatch.app.data.FilterLog.add("superclean could not start: $e")
-                val why = "Android would not start edenOS's background work: ${e.message}"
-                TvState.rememberFailure(ctx, source.title, why)
-                TvState.job = TvState.Job(source.title, "Not made", -1, error = why)
-                TvState.changed()
-                Ui.toast(ctx, why)
-                return
-            }
-            // If the background work has not answered in a while, say so on Home instead of showing nothing.
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                if (!TvState.serviceAnswered && TvState.job?.title == source.title && TvState.job?.step == "Starting") {
-                    val why = "edenOS's background work did not start. Open edenOS's app settings on the phone, make sure " +
-                        "Battery is set to Unrestricted, then try again."
-                    com.safewatch.app.data.FilterLog.add("superclean: the background work never started")
-                    TvState.rememberFailure(ctx.applicationContext, source.title, why)
-                    TvState.job = TvState.Job(source.title, "Not made", -1, error = why)
-                    TvState.changed()
-                }
-            }, 12_000)
-            Ui.toast(ctx, (if (waiting) "${source.title} is next in line to be Supercleaned." else "Supercleaning ${source.title}.") +
-                " Follow it on Home, under Your Scrubbed Movies.")
+            open(ctx, source)
         }
     }
 }
