@@ -17,6 +17,9 @@ const DEFAULTS = {
   quickLinks: [['Google', 'https://www.google.com/'], ['YouTube', 'https://www.youtube.com/'], ['Wikipedia', 'https://en.wikipedia.org/'],
     ['Weather', 'https://weather.com/'], ['Pluto TV', 'https://pluto.tv/'], ['Tubi', 'https://tubitv.com/']],
   pin: '',
+  // Superclean and clean copies. The Claude key is kept encrypted (claudeKeyEnc) where the computer can.
+  claudeKey: '', claudeKeyEnc: '', claudeModel: 'claude-sonnet-5-5',
+  supercleanChoices: require('../shared/superclean').DEFAULT, supercleanCut: false, keepCopiesDays: 7, supercleanSpentCents: 0,
 };
 
 let file = null;

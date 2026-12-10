@@ -7,12 +7,15 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const electron = require('electron');
-const { app, BrowserWindow, WebContentsView, ipcMain, session, protocol, net, Menu, shell, nativeImage } = electron;
+const { app, BrowserWindow, WebContentsView, ipcMain, session, protocol, net, Menu, shell, nativeImage, Notification, dialog, safeStorage } = electron;
 const store = require('./store');
 const model = require('./model');
 const F = require('../shared/filters');
 const B = require('../shared/blocking');
+const S = require('../shared/streams');
 const SERVICES = require('../shared/services');
+const transport = require('./transport');
+const copiesModule = require('./copies');
 
 const ROOT = path.join(__dirname, '..', '..');
 const BAR = 56;
@@ -67,7 +70,10 @@ function stateOf(contents) {
   let st = pages.get(contents.id);
   if (!st) {
     st = { pending: '', beatAt: 0, width: 0, captions: '', captionLines: 0, captionsAt: 0, positionMs: 0, lengthMs: 0, paused: true,
-      stateAt: 0, hideUntil: 0, checking: false, lastFrame: null, lastSkipAt: 0 };
+      stateAt: 0, hideUntil: 0, checking: false, lastFrame: null, lastSkipAt: 0,
+      // What a clean copy would be made from: the video's address, its caption files, the streams the page loaded,
+      // and the caption lines the page script read.
+      videoSrc: '', videoFrame: '', tracks: [], manifests: [], cues: new Map() };
     pages.set(contents.id, st);
     contents.once('destroyed', () => pages.delete(contents.id));
   }
@@ -125,6 +131,7 @@ function pageState() {
     canBack: wc.navigationHistory.canGoBack(), canForward: wc.navigationHistory.canGoForward(),
     playing: playing(st), captions: Date.now() - st.captionsAt < 15000 ? st.captions : '', hidden: Date.now() < st.hideUntil,
     language: store.get().language !== 'OFF',
+    video: !!(st.videoSrc || st.manifests.length || playing(st)),
   };
 }
 
@@ -202,7 +209,11 @@ function createPage() {
   const wc = page.webContents;
   watchContents(wc);
   for (const event of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(event, tellState);
-  wc.on('did-navigate', () => { const st = stateOf(wc); st.captions = ''; st.hideUntil = 0; showCurtain(false); });
+  wc.on('did-navigate', () => {
+    const st = stateOf(wc);
+    st.captions = ''; st.hideUntil = 0; st.videoSrc = ''; st.videoFrame = ''; st.tracks = []; st.manifests = []; st.cues = new Map();
+    showCurtain(false);
+  });
   wc.on('enter-html-full-screen', () => { htmlFullScreen = true; win.setFullScreen(true); layout(); });
   wc.on('leave-html-full-screen', () => { htmlFullScreen = false; win.setFullScreen(false); layout(); });
   wc.on('render-process-gone', (e, details) => note('the page stopped (' + details.reason + ')'));
@@ -227,6 +238,7 @@ function createWindow() {
   });
   win.loadURL('eden://app/src/shell/index.html');
   win.once('ready-to-show', () => win.show());
+  win.on('close', (e) => confirmQuit(e));
   win.on('resize', layout);
   win.on('enter-full-screen', layout);
   win.on('leave-full-screen', () => { if (htmlFullScreen && page) page.webContents.executeJavaScript('document.exitFullscreen && document.exitFullscreen()').catch(() => {}); });
@@ -359,10 +371,36 @@ const bridge = {
   bestQuality: () => true,
   fullPicture: () => false,
   note: (wc, text) => { note(String(text)); },
-  source: () => {},
-  manifest: () => {},
-  copyCues: () => {},
+  // The address of the video being watched, and of English caption files given with it (as a JSON list).
+  source: (wc, address, captions, frame) => {
+    const st = stateOf(mainContents(wc));
+    st.videoSrc = String(address || '');
+    st.videoFrame = String(frame || '');
+    try { st.tracks = JSON.parse(captions).filter((c) => /^https?:/.test(c)); } catch (e) { st.tracks = []; }
+    tellState();
+  },
+  // A stream's manifest the page loaded: kept, with whether it may be saved, for a clean copy.
+  manifest: (wc, kind, address, text, frame) => {
+    if (!/^https?:/.test(String(address))) return;
+    const st = stateOf(mainContents(wc));
+    text = String(text || '');
+    const master = kind === 'dash' || S.hlsIsMaster(text);
+    st.manifests = st.manifests.filter((m) => m.address !== address);
+    st.manifests.push({ kind: String(kind), address: String(address), master, refusal: S.refusal(text), frame: String(frame || '') });
+    while (st.manifests.length > 12) st.manifests.shift();
+    tellState();
+  },
+  // Caption lines with times, as [[startMs, endMs, "text"], ...], kept for a clean copy.
+  copyCues: (wc, lines) => {
+    const st = stateOf(mainContents(wc));
+    try {
+      for (const l of JSON.parse(lines)) if (st.cues.size < 30000) st.cues.set(l[0] + '|' + l[2], [Number(l[0]), Number(l[1]), String(l[2])]);
+    } catch (e) { /* not lines after all */ }
+  },
 };
+
+/** A frame's reports go with the page it is in, which is what the viewer is watching. */
+function mainContents(wc) { return page && !page.webContents.isDestroyed() ? page.webContents : wc; }
 
 ipcMain.on('bridge', (event, method, ...args) => {
   const fn = bridge[method];
@@ -380,6 +418,193 @@ ipcMain.on('page-script', (event) => {
   }
   event.returnValue = pageScript;
 });
+
+// ---- Clean copies and Superclean ----
+
+let worker = null;
+let workerReady = null;
+const sheetsWaiting = new Map();
+let sheetId = 0;
+
+/** A hidden window that puts pictures together into sheets for Claude. */
+function startWorker() {
+  if (worker && !worker.isDestroyed()) return workerReady;
+  worker = new BrowserWindow({
+    show: false, width: 300, height: 300,
+    webPreferences: { preload: path.join(__dirname, '..', 'preload', 'worker.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+  });
+  workerReady = new Promise((resolve) => {
+    ipcMain.removeAllListeners('worker-ready');
+    ipcMain.once('worker-ready', () => resolve(true));
+    setTimeout(() => resolve(false), 30000);
+  });
+  worker.loadURL('eden://app/src/worker/worker.html');
+  worker.on('closed', () => { worker = null; workerReady = null; });
+  return workerReady;
+}
+
+ipcMain.on('worker-done', (e, id, jpeg) => {
+  const w = sheetsWaiting.get(id);
+  if (w) { sheetsWaiting.delete(id); w(jpeg ? Buffer.from(jpeg) : null); }
+});
+
+async function sheet(jpegs, labels, across, down) {
+  if (!(await startWorker())) throw new Error('the picture sheets could not be made');
+  return new Promise((resolve, reject) => {
+    const id = ++sheetId;
+    sheetsWaiting.set(id, (jpeg) => (jpeg ? resolve(jpeg) : reject(new Error('a picture sheet could not be made'))));
+    worker.webContents.send('worker-sheet', id, jpegs.map((j) => new Uint8Array(j)), labels, across, down);
+  });
+}
+
+/** The Claude key, kept encrypted by the computer's own key store where it has one. */
+function claudeKey() {
+  const s = store.get();
+  if (s.claudeKeyEnc) {
+    try { return safeStorage.decryptString(Buffer.from(s.claudeKeyEnc, 'base64')); } catch (e) { return ''; }
+  }
+  return s.claudeKey || '';
+}
+
+function setClaudeKey(key) {
+  key = String(key || '').trim();
+  if (key && safeStorage.isEncryptionAvailable()) store.set({ claudeKeyEnc: safeStorage.encryptString(key).toString('base64'), claudeKey: '' });
+  else store.set({ claudeKey: key, claudeKeyEnc: '' });
+}
+
+/** The settings as the shell sees them: never the key itself, only whether there is one. */
+function shellSettings() {
+  const s = store.get();
+  const out = { ...s, hasKey: !!claudeKey() };
+  delete out.claudeKey;
+  delete out.claudeKeyEnc;
+  return out;
+}
+
+// The request headers each site's player sent for its videos, to send the same when the video is downloaded.
+const mediaHeaders = new Map();
+const SKIP_HEADERS = /^(cookie|range|host|content-length|accept-encoding|connection|if-range|if-none-match|if-modified-since|priority)$/i;
+
+let copies = null;
+
+function notify(title, body) {
+  try { if (Notification.isSupported()) new Notification({ title, body, icon: path.join(ROOT, 'build', 'icon.png') }).show(); } catch (e) { /* no notices */ }
+}
+
+function setUpCopies() {
+  const web = session.fromPartition('persist:web');
+  copies = copiesModule.create({
+    dataDir: app.getPath('userData'),
+    videosDir: path.join(app.getPath('videos'), 'edenOS'),
+    transport: transport.electron(web),
+    settings: () => ({ ...store.get(), claudeKey: claudeKey() }),
+    saveSettings: (patch) => store.set(patch),
+    detector: async () => { if (!model.installed()) return false; startDetector(); return !!(await detectorReady); },
+    detect: (jpeg) => detect(jpeg, false),
+    sheet,
+    note,
+    notify,
+    changed: () => sendShell('copies', copies.state()),
+    cookies: async (url) => (await web.cookies.get({ url })).map((c) => c.name + '=' + c.value).join('; '),
+    fetch: (url, init) => net.fetch(url, init),
+  });
+  copies.checkInterrupted();
+  try { copies.prune(); } catch (e) { /* tried again after the next copy */ }
+}
+
+/** What could be made into a clean copy from the page being watched, or why nothing can: { source } or { why }. */
+function cleanSource() {
+  if (!page) return { why: 'Start the video first, then tap Superclean.' };
+  const wc = page.webContents;
+  const st = stateOf(wc);
+  const url = wc.getURL();
+  let host = '';
+  try { host = new URL(url).hostname; } catch (e) { /* none */ }
+  const title = (wc.getTitle() || 'Video').replace(/\s+[-|–]\s+[^-|–]+$/, '').trim() || 'Video';
+  if (/(^|\.)youtube\.com$|(^|\.)youtu\.be$/.test(host)) return { why: 'YouTube videos cannot be saved.' };
+  const service = SERVICES.find((x) => host === x.domain || host.endsWith('.' + x.domain));
+  if (service) return { why: service.name + ' locks its videos so they cannot be saved.' };
+  const captions = st.tracks.slice();
+  if (st.cues.size) {
+    const lines = [...st.cues.values()].sort((a, b) => a[0] - b[0]);
+    const stamp = (ms) => { ms = Math.max(0, ms); return [Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60].map((n) => String(n).padStart(2, '0')).join(':') + '.' + String(ms % 1000).padStart(3, '0'); };
+    const file = path.join(app.getPath('userData'), 'clean-captions-' + Date.now() + '.vtt');
+    try {
+      fs.writeFileSync(file, 'WEBVTT\n\n' + lines.map(([a, b, t]) => stamp(a) + ' --> ' + stamp(b) + '\n' + t).join('\n\n') + '\n');
+      captions.push(file);
+    } catch (e) { /* without the lines read */ }
+  }
+  const headersFor = (address) => {
+    if (mediaHeaders.has(address)) return mediaHeaders.get(address);
+    let h = '';
+    try { h = new URL(address).host; } catch (e) { return {}; }
+    const same = [...mediaHeaders.entries()].filter(([k]) => { try { return new URL(k).host === h; } catch (e) { return false; } }).pop();
+    return same ? same[1] : {};
+  };
+  const agent = wc.getUserAgent();
+  const referrer = /^https?:/.test(st.videoFrame) ? st.videoFrame : url;
+  const key = url.split('#')[0];
+  const src = st.videoSrc;
+  if (/^https?:/.test(src) && !S.streamKind(src) && S.isWholeFile(src)) {
+    return { source: { title, key, address: src, captions, referrer, stream: '', agent, headers: headersFor(src) } };
+  }
+  if (S.streamKind(src)) return { source: { title, key, address: src, captions, referrer, stream: S.streamKind(src), agent, headers: headersFor(src) } };
+  const manifest = st.manifests.filter((m) => m.master).pop() || st.manifests[st.manifests.length - 1];
+  if (manifest) {
+    if (manifest.refusal) return { why: manifest.refusal };
+    return { source: { title, key, address: manifest.address, captions, referrer: /^https?:/.test(manifest.frame) ? manifest.frame : referrer,
+      stream: manifest.kind, agent, headers: headersFor(manifest.address) } };
+  }
+  if (!src) return { why: 'Start the video first, then tap Superclean.' };
+  return { why: "The video's source could not be found on this page. Start it playing, then try again." };
+}
+
+const guides = new Map(); // Parents Guides looked up this session, by title
+
+function registerCopies() {
+  ipcMain.handle('copies', () => copies.state());
+  ipcMain.handle('copy-source', () => cleanSource());
+  ipcMain.handle('copy-link', (e, address) => {
+    address = String(address || '').trim();
+    if (!/^https?:\/\//.test(address)) return { why: 'Paste the video’s own web address, starting with https://' };
+    let name = 'Video';
+    try { name = decodeURIComponent(new URL(address).pathname.split('/').pop() || 'Video').replace(/\.[a-z0-9]+$/i, '') || 'Video'; } catch (e) { /* a plain name */ }
+    return { source: { title: name, key: address, address, captions: [], referrer: '', stream: S.streamKind(address), agent: session.fromPartition('persist:web').getUserAgent(), headers: {} } };
+  });
+  ipcMain.handle('copy-start', (e, source) => {
+    try { copies.start(source); return null; } catch (err) { return err.message; }
+  });
+  ipcMain.handle('copy-stop', () => copies.stop());
+  ipcMain.handle('copy-retry', () => copies.retry());
+  ipcMain.handle('copy-remove', (e, id) => copies.remove(id));
+  ipcMain.handle('copy-removed', (e, id) => copies.removed(id));
+  ipcMain.handle('copy-play', (e, id) => { const c = copies.find(id); if (c) shell.openPath(c.file); });
+  ipcMain.handle('copy-show', (e, id) => { const c = copies.find(id); if (c) shell.showItemInFolder(c.file); });
+  ipcMain.handle('copy-cover', (e, id) => {
+    const c = copies.find(id);
+    try { return c && c.cover ? 'data:image/jpeg;base64,' + fs.readFileSync(c.cover).toString('base64') : ''; } catch (err) { return ''; }
+  });
+  ipcMain.handle('copy-again', (e, id) => { const c = copies.find(id); return c ? c.source : null; });
+  ipcMain.handle('copies-folder', () => { fs.mkdirSync(path.join(app.getPath('videos'), 'edenOS'), { recursive: true }); shell.openPath(path.join(app.getPath('videos'), 'edenOS')); });
+  ipcMain.handle('guide', async (e, title, pageAddress, fresh) => {
+    if (!fresh && guides.has(title)) return guides.get(title);
+    if (!claudeKey()) return { error: 'Add a Claude key in Settings > Superclean first.' };
+    try {
+      const found = await copies.lookUpGuide(title, pageAddress || '');
+      const answer = { guide: found };
+      guides.set(title, answer);
+      note('parents guide for ' + title + ': ' + found.sections.reduce((n, x) => n + x.items.length, 0) + ' moments listed');
+      return answer;
+    } catch (err) { return { error: err.message }; }
+  });
+  ipcMain.handle('superclean-lists', () => {
+    const SC = require('../shared/superclean');
+    return { groups: SC.GROUPS, choices: SC.CHOICES, presets: SC.PRESETS, defaults: SC.DEFAULT, language: SC.LANGUAGE.map((c) => c.id),
+      costPerHour: SC.costText(3600000, store.get().claudeModel) };
+  });
+  ipcMain.handle('key-set', (e, key) => { setClaudeKey(key); version++; sendShell('settings', shellSettings()); return true; });
+  ipcMain.handle('key-test', async (e, key) => copies.testKey(key ? String(key).trim() : '', ''));
+}
 
 // ---- What the shell asks ----
 
@@ -420,21 +645,22 @@ async function iconFor(host) {
 function settingsChanged(values, patch) {
   matcher = new F.ProfanityMatcher(values);
   version++;
-  sendShell('settings', values);
+  sendShell('settings', shellSettings());
   if ('nudity' in patch && values.nudity !== 'OFF') model.ensure();
 }
 
 function registerShell() {
   ipcMain.handle('home', () => setMode('home'));
   ipcMain.handle('settings-open', () => setMode('settings'));
+  ipcMain.handle('superclean-open', () => setMode('superclean'));
   ipcMain.handle('browse', () => setMode('browse'));
   ipcMain.handle('navigate', (e, text) => navigate(text));
   ipcMain.handle('back', () => { const h = page.webContents.navigationHistory; if (h.canGoBack()) h.goBack(); });
   ipcMain.handle('forward', () => { const h = page.webContents.navigationHistory; if (h.canGoForward()) h.goForward(); });
   ipcMain.handle('reload', () => (page.webContents.isLoading() ? page.webContents.stop() : page.webContents.reload()));
   ipcMain.handle('state', () => pageState());
-  ipcMain.handle('settings-get', () => store.get());
-  ipcMain.handle('settings-set', (e, patch) => store.set(patch));
+  ipcMain.handle('settings-get', () => shellSettings());
+  ipcMain.handle('settings-set', (e, patch) => { delete patch.claudeKey; delete patch.claudeKeyEnc; store.set(patch); return shellSettings(); });
   ipcMain.handle('words', () => F.WORDS.map((g) => ({ id: g.id, label: g.label, level: g.level, blasphemy: !!g.blasphemy })));
   ipcMain.handle('words-muted', () => {
     const s = F.settingsFrom(store.get());
@@ -477,6 +703,16 @@ function setUpWebSession() {
     }
     callback({});
   });
+  // The headers each player sends for its video, so a download asks exactly as the player did.
+  web.webRequest.onSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details) => {
+    const isMedia = details.resourceType === 'media' || /\.(m3u8|mpd|mp4|webm|m4v|mov)(\?|$)/i.test(details.url);
+    if (!isMedia) return;
+    const kept = {};
+    for (const [k, v] of Object.entries(details.requestHeaders || {})) if (!SKIP_HEADERS.test(k)) kept[k] = v;
+    mediaHeaders.delete(details.url);
+    mediaHeaders.set(details.url, kept);
+    while (mediaHeaders.size > 60) mediaHeaders.delete(mediaHeaders.keys().next().value);
+  });
   const allowed = new Set(['fullscreen', 'mediaKeySystem', 'clipboard-sanitized-write', 'pointerLock', 'keyboardLock', 'speaker-selection']);
   web.setPermissionRequestHandler((wc, permission, callback) => callback(allowed.has(permission)));
   web.setPermissionCheckHandler((wc, permission) => allowed.has(permission));
@@ -509,6 +745,8 @@ app.whenReady().then(async () => {
   setUpWebSession();
   setUpMenu();
   registerShell();
+  registerCopies();
+  setUpCopies();
   store.onChange(settingsChanged);
   model.onChange((s) => { sendShell('model', s); if (s === 'ready') startDetector(); });
   createWindow();
@@ -527,6 +765,18 @@ app.whenReady().then(async () => {
       .catch((e) => { widevine = 'not available'; note('protected video could not be set up: ' + e); });
   }
 });
+
+// Closing edenOS while a clean copy is being made stops it; asked first.
+let quitting = false;
+function confirmQuit(e) {
+  if (quitting || !copies || !copies.busy() || !win) return;
+  const answer = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Keep making it', 'Quit anyway'], defaultId: 0, cancelId: 0,
+    message: 'A clean copy is being made', detail: 'Quitting stops it. What was downloaded is kept for two days, so Try again carries on from there.' });
+  if (answer === 0) { e.preventDefault(); return; }
+  quitting = true;
+  copies.stop();
+}
+app.on('before-quit', confirmQuit);
 
 app.on('window-all-closed', () => app.quit());
 app.on('activate', () => { if (!win) createWindow(); });

@@ -71,6 +71,8 @@
     lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="1.5"/><path d="M8 10.5v-3a4 4 0 0 1 8 0v3"/>',
     list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
+    sparkle: '<path d="M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8z"/><path d="M19 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+    film: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3.5 9.5h4M3.5 14.5h4M16.5 9.5h4M16.5 14.5h4"/>',
   };
   const svg = (name) => '<svg viewBox="0 0 24 24">' + ICONS[name] + '</svg>';
 
@@ -80,9 +82,12 @@
     mode = next;
     $('home').classList.toggle('on', mode === 'home');
     $('settings').classList.toggle('on', mode === 'settings');
+    $('superclean').classList.toggle('on', mode === 'superclean');
     if (mode === 'home') { eden.home(); renderHome(); }
     if (mode === 'settings') { eden.openSettings(); renderSettings(); }
+    if (mode === 'superclean') eden.superOpen();
     if (mode === 'browse') eden.browse();
+    paintBar();
   }
 
   function paintBar() {
@@ -108,6 +113,7 @@
     chip.className = 'chip' + (text ? ' on ' + kind : '');
     chip.title = kind === 'warn' ? 'This video has no captions, so cursing cannot be found. Turn captions on in the player if it has them.' : '';
     chip.querySelector('span').textContent = text;
+    $('toSuper').classList.toggle('on', mode === 'browse' && !!state.url && !!state.video);
   }
 
   function prettyUrl(url) {
@@ -141,9 +147,16 @@
       mode = s.mode;
       $('home').classList.toggle('on', mode === 'home');
       $('settings').classList.toggle('on', mode === 'settings');
+      $('superclean').classList.toggle('on', mode === 'superclean');
     }
     paintBar();
   });
+  eden.on('copies', (c) => { copiesState = c; if (mode === 'home') paintShelf(); });
+  $('toSuper').onclick = async () => {
+    const found = await eden.copySource();
+    if (found.why) { message('Superclean', found.why); return; }
+    openSuperclean(found.source);
+  };
   eden.on('settings', (s) => { settings = s; });
   eden.on('model', () => { if (mode === 'settings' && section === 'nudity') renderSettings(); });
   eden.on('key', (what) => {
@@ -203,6 +216,8 @@
       links.appendChild(b);
     }
     $('foot').textContent = footText();
+    copiesState = await eden.copies();
+    paintShelf();
   }
 
   function footText() {
@@ -239,6 +254,7 @@
     ['nudity', 'Nudity', 'eye', '#8a5cf0'],
     ['browser', 'Browser', 'globe', '#2e8fd6'],
     ['services', 'Services', 'play', '#e0524a'],
+    ['superclean', 'Superclean', 'sparkle', '#1fa36b'],
     ['lock', 'PIN lock', 'lock', '#4b5563'],
     ['report', 'Filter report', 'list', '#1fa36b'],
     ['about', 'About', 'info', '#6b7280'],
@@ -249,6 +265,7 @@
     if (id === 'nudity') return settings.nudity === 'OFF' ? 'Off' : LEVEL_NAMES[LEVELS.indexOf(settings.nudity)];
     if (id === 'lock') return settings.pin ? 'On' : 'Off';
     if (id === 'services') return String((settings.services || []).length);
+    if (id === 'superclean') return settings.hasKey ? '' : 'Add a key';
     return '';
   }
 
@@ -293,7 +310,7 @@
     panel.textContent = '';
     const body = el('div');
     panel.appendChild(body);
-    await ({ language, nudity, browser, services, lock, report, about })[section](body);
+    await ({ language, nudity, browser, services, superclean: supercleanSettings, lock, report, about })[section](body);
   }
 
   async function language(body) {
@@ -472,6 +489,497 @@
       line('Protected video', { ready: 'Ready', 'getting ready': 'Getting ready…', 'not available': 'Not available', 'not needed': 'Not included' }[info.widevine] || info.widevine,
         'What paid services need to play')));
     body.appendChild(el('p', 'note', 'edenOS for your computer. The same filters as the phone app.'));
+  }
+
+  // ---- Dialogs ----
+
+  function openModal(build) {
+    const box = $('sheetBox');
+    box.textContent = '';
+    build(box);
+    $('modal').classList.add('on');
+  }
+  function closeModal() { $('modal').classList.remove('on'); }
+  $('modal').onclick = (e) => { if (e.target === $('modal')) closeModal(); };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('modal').classList.contains('on')) closeModal(); });
+
+  function buttons(box, list) {
+    const row = el('div', 'foot-buttons');
+    for (const [label, cls, fn] of list) {
+      const b = el('button', 'btn' + (cls ? ' ' + cls : ''), label);
+      b.onclick = fn;
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
+
+  function message(title, text) {
+    openModal((box) => {
+      box.appendChild(el('h3', '', title));
+      box.appendChild(el('p', '', text));
+      buttons(box, [['OK', '', closeModal]]);
+    });
+  }
+
+  function tickLine(name, detail, on, onChange) {
+    const row = el('label', 'tick');
+    const n = el('div', 'name', name);
+    if (detail) n.appendChild(el('small', '', detail));
+    const box = el('input');
+    box.type = 'checkbox';
+    box.checked = !!on;
+    box.onchange = () => onChange(box.checked);
+    row.append(n, box);
+    return row;
+  }
+
+  // ---- Your scrubbed movies ----
+
+  let copiesState = { copies: [], job: null, failure: null };
+
+  function ago(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+  }
+
+  function paintShelf() {
+    const shelf = $('shelf');
+    if (!shelf) return;
+    shelf.textContent = '';
+    const c = copiesState || {};
+    if (c.job) shelf.appendChild(makingCard(c.job));
+    if (c.failure && !c.job) shelf.appendChild(failedCard(c.failure));
+    for (const copy of c.copies || []) shelf.appendChild(copyCard(copy));
+    if (!shelf.children.length) {
+      shelf.appendChild(el('div', 'empty', 'Clean copies you make show here. Play a video on a website, then press Superclean in the bar.'));
+    }
+  }
+
+  function makingCard(job) {
+    const card = el('div', 'movie making');
+    const poster = el('div', 'poster');
+    poster.innerHTML = svg('sparkle');
+    const info = el('div', 'info');
+    info.appendChild(el('b', '', job.title));
+    info.appendChild(el('small', '', job.step + (job.percent >= 0 ? ' · ' + job.percent + '%' : '')));
+    const track = el('div', 'bar-track');
+    const fill = el('div', 'bar-fill' + (job.percent < 0 ? ' unknown' : ''));
+    fill.style.width = Math.max(0, job.percent) + '%';
+    track.appendChild(fill);
+    info.appendChild(track);
+    if (job.detail) info.appendChild(el('small', '', job.detail));
+    const age = el('div', 'age');
+    age.dataset.moved = job.movedAt;
+    paintAge(age);
+    info.appendChild(age);
+    const stop = el('button', 'btn danger', 'Stop');
+    stop.style.cssText = 'padding:0;height:28px;margin-top:4px';
+    stop.onclick = () => openModal((box) => {
+      box.appendChild(el('h3', '', 'Stop making this copy?'));
+      box.appendChild(el('p', '', 'What was downloaded is kept for two days, so starting it again carries on from there.'));
+      buttons(box, [['Keep going', 'quiet', closeModal], ['Stop', 'danger', () => { closeModal(); eden.copyStop(); }]]);
+    });
+    info.appendChild(stop);
+    card.append(poster, info);
+    return card;
+  }
+
+  function paintAge(age) {
+    const since = Date.now() - Number(age.dataset.moved || Date.now());
+    age.textContent = 'Last moved ' + ago(since) + ' ago';
+    age.classList.toggle('stall', since > 90000);
+    if (since > 90000) age.textContent += ' · it may be stuck; it keeps trying';
+  }
+  setInterval(() => document.querySelectorAll('.age[data-moved]').forEach(paintAge), 1000);
+
+  function failedCard(f) {
+    const card = el('div', 'movie failed');
+    const poster = el('div', 'poster');
+    poster.innerHTML = svg('info');
+    const info = el('div', 'info');
+    info.appendChild(el('b', '', 'Not made: ' + f.title));
+    info.appendChild(el('small', '', f.why));
+    const again = el('button', 'btn', 'Try again');
+    again.style.marginTop = '10px';
+    again.onclick = async () => { await eden.copyRetry(); };
+    info.appendChild(again);
+    card.append(poster, info);
+    return card;
+  }
+
+  function copyCard(copy) {
+    const card = el('button', 'movie');
+    const poster = el('div', 'poster');
+    poster.innerHTML = svg('film');
+    eden.copyCover(copy.id).then((src) => { if (src) { poster.innerHTML = ''; poster.style.backgroundImage = 'url(' + src + ')'; } });
+    if (copy.superclean) card.appendChild(el('span', 'tagline', 'Supercleaned'));
+    const info = el('div', 'info');
+    info.appendChild(el('b', '', copy.title));
+    info.appendChild(el('small', '', copy.count || copy.summary));
+    info.appendChild(el('small', '', new Date(copy.madeAt).toLocaleDateString() + ' · ' + copy.sizeText));
+    card.append(poster, info);
+    card.onclick = () => copyDetails(copy);
+    return card;
+  }
+
+  function copyDetails(copy) {
+    openModal((box) => {
+      box.appendChild(el('h3', '', copy.title));
+      box.appendChild(el('p', '', copy.summary));
+      box.appendChild(card(
+        line('Play', null, 'Opens in your video player', () => { closeModal(); eden.copyPlay(copy.id); }),
+        line('What was taken out', copy.count, 'Read before watching', () => removedList(copy)),
+        line('Show in folder', null, 'Where the file is on this computer', () => { closeModal(); eden.copyShow(copy.id); }),
+        line('Superclean again', null, 'Pick differently and make it again', async () => {
+          const source = await eden.copyAgain(copy.id);
+          closeModal();
+          if (source) openSuperclean({ ...source, superclean: undefined });
+        })));
+      buttons(box, [['Delete', 'danger', () => {
+        box.textContent = '';
+        box.appendChild(el('h3', '', 'Delete this copy?'));
+        box.appendChild(el('p', '', copy.title + ' will be deleted from this computer.'));
+        buttons(box, [['Keep it', 'quiet', closeModal], ['Delete', 'danger', async () => { closeModal(); await eden.copyRemove(copy.id); }]]);
+      }], ['Close', 'quiet', closeModal]]);
+    });
+  }
+
+  function stamp(ms) {
+    const s = Math.floor(ms / 1000);
+    const h = Math.floor(s / 3600);
+    return (h ? h + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  async function removedList(copy) {
+    const items = await eden.copyRemoved(copy.id);
+    openModal((box) => {
+      box.appendChild(el('h3', '', 'What was taken out'));
+      box.appendChild(el('p', '', copy.title + ' · ' + (copy.count || 'Nothing was taken out')));
+      let showWords = false;
+      const list = el('div', 'card');
+      const paint = () => {
+        list.textContent = '';
+        const shown = items.filter((i) => showWords || i.kind === 'SCENE');
+        if (!shown.length) list.appendChild(el('div', 'empty', showWords ? 'Nothing.' : 'No scenes were taken out.'));
+        for (const i of shown) {
+          const row = el('div', 'removed-item');
+          row.appendChild(el('time', '', stamp(i.at)));
+          const what = el('div', 'what', i.kind === 'WORD' ? '“' + i.what + '”' : i.what);
+          if (i.detail) what.appendChild(el('small', '', i.detail));
+          row.appendChild(what);
+          row.appendChild(el('em', '', ({ CUT: 'cut', BLURRED: 'blurred', MUTED: 'muted' })[i.done] + (i.len > 0 && i.kind === 'SCENE' ? ' ' + Math.max(1, Math.round(i.len / 1000)) + ' s' : '')));
+          list.appendChild(row);
+        }
+      };
+      paint();
+      const words = items.filter((i) => i.kind !== 'SCENE').length;
+      if (words) box.appendChild(card(switchLine('Show the words', false, (on) => { showWords = on; paint(); }, words + (words === 1 ? ' word or line muted' : ' words and lines muted'))));
+      box.appendChild(list);
+      buttons(box, [['Close', 'quiet', closeModal]]);
+    });
+  }
+
+  // ---- Superclean: picking what goes, before anything starts ----
+
+  let lists = null;
+  async function supercleanLists() { if (!lists) lists = await eden.superclean(); return lists; }
+
+  let pick = null; // { source, remove: Set, cut, guide, guideError, loading, ticked: Set }
+
+  async function openSuperclean(source) {
+    settings = await eden.settings();
+    if (!settings.hasKey) {
+      openModal((box) => {
+        box.appendChild(el('h3', '', 'Superclean needs a Claude key'));
+        box.appendChild(el('p', '', 'Add your key in Settings › Superclean. It stays on this computer and is sent only to Anthropic.'));
+        buttons(box, [['Cancel', 'quiet', closeModal], ['Open Settings', '', () => { closeModal(); section = 'superclean'; show('settings'); }]]);
+      });
+      return;
+    }
+    const L = await supercleanLists();
+    pick = { source, remove: new Set(settings.supercleanChoices || L.defaults), cut: !!settings.supercleanCut, guide: null, guideError: null, loading: true, ticked: new Set() };
+    show('superclean');
+    renderPick();
+    lookUpGuide(false);
+  }
+
+  async function lookUpGuide(fresh) {
+    const mine = pick;
+    mine.loading = true; mine.guideError = null;
+    renderPick();
+    const answer = await eden.guide(mine.source.title, mine.source.referrer || mine.source.key || '', fresh);
+    if (pick !== mine) return;
+    mine.loading = false;
+    if (answer.error) mine.guideError = answer.error; else mine.guide = answer.guide;
+    renderPick();
+  }
+
+  const TONES = { severe: '#E5484D', moderate: '#F08C2E', mild: '#2FA36B' };
+
+  async function renderPick() {
+    const L = await supercleanLists();
+    const root = $('superclean');
+    const scroll = root.scrollTop;
+    root.textContent = '';
+    if (!pick) return;
+    const body = el('div');
+    root.appendChild(body);
+    body.appendChild(el('h1', '', 'Superclean'));
+    body.appendChild(el('div', 'title', pick.source.title));
+
+    // Language.
+    body.appendChild(el('div', 'group', 'Language'));
+    const lang = el('div', 'card');
+    for (const id of L.language) {
+      const c = L.choices.find((x) => x.id === id);
+      lang.appendChild(tickLine(c.name, c.detail, pick.remove.has(id), (on) => { if (on) pick.remove.add(id); else pick.remove.delete(id); }));
+    }
+    body.appendChild(lang);
+    body.appendChild(el('p', 'note', 'Muted from the captions.'));
+
+    // The Parents Guide.
+    body.appendChild(el('div', 'group', 'IMDb Parents Guide'));
+    if (pick.loading) {
+      const c = el('div', 'card');
+      const row = el('div', 'loading');
+      row.append(el('div', 'spinner'), el('span', '', 'Claude is finding and reading the Parents Guide…'));
+      c.appendChild(row);
+      body.appendChild(c);
+      body.appendChild(el('p', 'note', 'About a minute. You can start without it.'));
+    } else if (pick.guide && pick.guide.sections.some((x) => x.items.length)) {
+      const g = pick.guide;
+      body.appendChild(el('p', 'note', 'Found: ' + g.title + (g.year ? ' (' + g.year + ')' : '') + '. Tap each moment you want gone and Claude will look for it. Only the moment itself is blurred.'));
+      for (const section of g.sections) {
+        const c = el('div', 'card');
+        c.style.marginTop = '10px';
+        const head = el('div', 'section-head');
+        head.appendChild(el('b', '', section.name));
+        if (section.severity) {
+          const badge = el('span', 'severity', section.severity);
+          badge.style.background = TONES[section.severity.toLowerCase()] || '#8E8E93';
+          head.appendChild(badge);
+        }
+        c.appendChild(head);
+        if (!section.items.length) { const n = el('div', 'tick'); n.appendChild(el('div', 'name', 'Nothing listed.')); n.style.cursor = 'default'; c.appendChild(n); }
+        const boxes = [];
+        for (const item of section.items) {
+          const id = section.name + ': ' + item;
+          const row = tickLine(item, null, pick.ticked.has(id), (on) => { if (on) pick.ticked.add(id); else pick.ticked.delete(id); });
+          boxes.push(row.querySelector('input'));
+          c.appendChild(row);
+        }
+        if (section.items.length) c.appendChild(line('Tick all', null, null, () => {
+          const all = boxes.every((b) => b.checked);
+          boxes.forEach((b) => { b.checked = !all; b.onchange(); });
+        }));
+        body.appendChild(c);
+      }
+    } else {
+      const c = el('div', 'card');
+      c.appendChild(line(pick.guideError ? 'The Parents Guide could not be looked up. ' + pick.guideError
+        : 'Claude could not find a Parents Guide for this title. Your other choices still apply.', null));
+      c.appendChild(line('Try again', null, null, () => lookUpGuide(true)));
+      body.appendChild(c);
+    }
+
+    // Always looked for.
+    body.appendChild(el('div', 'group', 'Always looked for'));
+    const pictures = L.choices.filter((c) => c.pictures && pick.remove.has(c.id));
+    body.appendChild(card(
+      line('Pictures', pictures.length > 3 ? pictures.length + ' kinds' : pictures.map((c) => c.name).join(', ') || 'None', null,
+        () => editChoices('For this title', pick.remove, (ids) => { pick.remove = new Set(ids); renderPick(); })),
+      line('Scenes', seg(['Blur', 'Cut out'], pick.cut ? 1 : 0, (i) => { pick.cut = i === 1; }))));
+    body.appendChild(el('p', 'note', 'Blur hides only the moment itself; the story carries on. Changes here are for this title only.'));
+
+    const go = el('button', 'btn big', 'Review and Superclean');
+    go.onclick = review;
+    const back = el('button', 'btn quiet big', 'Back to the video');
+    back.onclick = () => { pick = null; show('browse'); };
+    const actions = el('div', 'actions');
+    actions.append(go, back);
+    body.appendChild(actions);
+    body.appendChild(el('p', 'note', 'About ' + L.costPerHour + ' an hour of video with ' + (/haiku/.test(settings.claudeModel) ? 'Haiku' : 'Sonnet') +
+      ', billed to your Anthropic account. Keeps going in the background.'));
+    root.scrollTop = scroll;
+  }
+
+  /** The last step before anything goes to Claude: everything about to be taken out, ticked; nothing starts until approved. */
+  async function review() {
+    const L = await supercleanLists();
+    const items = pick.guide ? pick.guide.sections.flatMap((s) => s.items.map((i) => s.name + ': ' + i)).filter((i) => pick.ticked.has(i)) : [];
+    if (!pick.remove.size && !items.length) { toast('Pick something for Superclean to take out'); return; }
+    const go = (keepIds, keepItems) => {
+      if (!keepIds.length && !keepItems.length) { toast('Nothing was left ticked, so Superclean did not start'); return; }
+      const source = { ...pick.source, superclean: { remove: keepIds, guide: keepItems, cut: pick.cut } };
+      eden.copyStart(source).then((problem) => {
+        closeModal();
+        if (problem) { message('A copy is being made', problem); return; }
+        toast('Supercleaning ' + source.title + '. Follow it on Home.');
+        pick = null;
+        show('home');
+      });
+    };
+    if (pick.loading) {
+      openModal((box) => {
+        box.appendChild(el('h3', '', 'Start without the Parents Guide?'));
+        box.appendChild(el('p', '', 'Claude is still reading it. Wait a moment to pick moments from it, or start with your other choices.'));
+        buttons(box, [['Wait', 'quiet', closeModal], ['Continue without it', '', () => { closeModal(); confirm([]); }]]);
+      });
+      return;
+    }
+    confirm(items);
+    function confirm(guideItems) {
+      const ids = new Map();
+      const its = new Map();
+      openModal((box) => {
+        box.appendChild(el('h3', '', 'Superclean will take out'));
+        box.appendChild(el('p', '', 'Everything below will be ' + (pick.cut ? 'cut out' : 'blurred') + ' or muted. Untick anything that should stay, then approve. Nothing is sent to Claude until you do.'));
+        if (guideItems.length) {
+          box.appendChild(el('div', 'group', 'From the Parents Guide'));
+          const c = el('div', 'card');
+          for (const i of guideItems) { its.set(i, true); c.appendChild(tickLine(i.slice(i.indexOf(': ') + 2), i.slice(0, i.indexOf(': ')), true, (on) => its.set(i, on))); }
+          box.appendChild(c);
+        }
+        for (const group of L.groups) {
+          const chosen = L.choices.filter((c) => c.group === group && pick.remove.has(c.id));
+          if (!chosen.length) continue;
+          box.appendChild(el('div', 'group', group));
+          const c = el('div', 'card');
+          for (const ch of chosen) { ids.set(ch.id, true); c.appendChild(tickLine(ch.name, ch.detail, true, (on) => ids.set(ch.id, on))); }
+          box.appendChild(c);
+        }
+        buttons(box, [['Go back', 'quiet', closeModal], ['Approve and start', '', () => go([...ids].filter(([, on]) => on).map(([k]) => k), [...its].filter(([, on]) => on).map(([k]) => k))]]);
+      });
+    }
+  }
+
+  /** The full list of what Superclean can take out, grouped, with ready-made sets to start from. */
+  async function editChoices(title, initial, onSave) {
+    const L = await supercleanLists();
+    const now = new Set(initial);
+    openModal((box) => {
+      box.appendChild(el('h3', '', title));
+      const presets = el('div', 'presets');
+      const boxes = new Map();
+      const tick = (ids) => { now.clear(); ids.forEach((i) => now.add(i)); boxes.forEach((b, id) => { b.checked = now.has(id); }); };
+      for (const [name, ids] of L.presets) { const b = el('button', '', name); b.onclick = () => tick(ids); presets.appendChild(b); }
+      const none = el('button', '', 'None');
+      none.onclick = () => tick([]);
+      presets.appendChild(none);
+      box.appendChild(presets);
+      for (const group of L.groups) {
+        box.appendChild(el('div', 'group', group));
+        const c = el('div', 'card');
+        for (const ch of L.choices.filter((x) => x.group === group)) {
+          const row = tickLine(ch.name, ch.detail, now.has(ch.id), (on) => { if (on) now.add(ch.id); else now.delete(ch.id); });
+          boxes.set(ch.id, row.querySelector('input'));
+          c.appendChild(row);
+        }
+        box.appendChild(c);
+      }
+      buttons(box, [['Cancel', 'quiet', closeModal], ['Save', '', () => { closeModal(); onSave([...now]); }]]);
+    });
+  }
+
+  // ---- Settings › Superclean ----
+
+  async function supercleanSettings(body) {
+    const L = await supercleanLists();
+    body.appendChild(el('h2', '', 'Superclean'));
+    body.appendChild(el('p', 'lead', 'Claude goes through a movie and takes out what you pick. You get a clean copy to watch in any player.'));
+
+    body.appendChild(el('div', 'group', 'Choices'));
+    const chosen = settings.supercleanChoices || L.defaults;
+    body.appendChild(card(
+      line('What it takes out', chosen.length + ' of ' + L.choices.length, null, () => editChoices('What Superclean takes out', chosen, async (ids) => { await save({ supercleanChoices: ids }); renderSettings(); })),
+      line('Scenes', seg(['Blur', 'Cut out'], settings.supercleanCut ? 1 : 0, (i) => save({ supercleanCut: i === 1 })))));
+    body.appendChild(el('p', 'note', 'The usual: cursing, real nudity, sex, and severe gore only while it happens. Before each Superclean, the movie’s IMDb Parents Guide is listed so you can pick exactly which moments go.'));
+
+    body.appendChild(el('div', 'group', 'Keep scrubbed movies'));
+    const days = [1, 7, 30, 0];
+    body.appendChild(card(line('', seg(['1 day', '1 week', '1 month', 'Always'], Math.max(0, days.indexOf(settings.keepCopiesDays)), (i) => save({ keepCopiesDays: days[i] })))));
+    body.lastChild.firstChild.classList.add('wide');
+    const folderNote = el('p', 'note', 'Then they are deleted to free up space. ');
+    const open = el('a', '', 'Open the folder');
+    open.href = '#';
+    open.style.color = 'var(--green)';
+    open.onclick = (e) => { e.preventDefault(); eden.copiesFolder(); };
+    folderNote.appendChild(open);
+    body.appendChild(folderNote);
+
+    body.appendChild(el('div', 'group', 'Claude'));
+    const keyRow = el('div', 'keyrow');
+    const input = el('input', 'field');
+    input.type = 'password';
+    input.placeholder = settings.hasKey ? 'Added. Paste a new key to replace it' : 'Paste your Claude API key (sk-ant-…)';
+    const saveKey = el('button', 'btn', 'Save');
+    saveKey.onclick = async () => {
+      const key = input.value.trim();
+      if (!key) { toast('Paste a key first'); return; }
+      await eden.setKey(key);
+      input.value = '';
+      settings = await eden.settings();
+      testKey(true);
+    };
+    keyRow.append(input, saveKey);
+    const keyCard = card(keyRow,
+      line('Test key', null, 'Checks it in a few seconds', () => testKey(false)),
+      line('Model', seg(['Sonnet', 'Haiku'], /haiku/.test(settings.claudeModel) ? 1 : 0, async (i) => { await save({ claudeModel: i ? 'claude-haiku-5-5' : 'claude-sonnet-5-5' }); lists = null; })));
+    body.appendChild(keyCard);
+    if (settings.hasKey) {
+      const remove = el('a', '', 'Remove the key');
+      remove.href = '#';
+      remove.style.color = 'var(--red)';
+      remove.onclick = async (e) => { e.preventDefault(); await eden.setKey(''); toast('Key removed'); renderSettings(); };
+      const p = el('p', 'note', 'The key stays on this computer and is sent only to Anthropic. ');
+      p.appendChild(remove);
+      body.appendChild(p);
+    } else body.appendChild(el('p', 'note', 'Make one at console.anthropic.com → API Keys. It stays on this computer and is sent only to Anthropic.'));
+    const spent = (settings.supercleanSpentCents || 0) / 100;
+    body.appendChild(card(line('Spent so far', '$' + spent.toFixed(2), 'Worked out from each Superclean on this computer', () => openModal((box) => {
+      box.appendChild(el('h3', '', 'Spent so far'));
+      box.appendChild(el('p', '', 'Worked out from each Superclean on this computer. Your real balance is at console.anthropic.com.'));
+      buttons(box, [['Close', 'quiet', closeModal], ['Reset', 'danger', async () => { closeModal(); await save({ supercleanSpentCents: 0 }); renderSettings(); }]]);
+    }))));
+    body.appendChild(el('p', 'note', 'About ' + L.costPerHour + ' an hour of video.'));
+
+    body.appendChild(el('div', 'group', 'From a link'));
+    const linkRow = el('div', 'keyrow');
+    const link = el('input', 'field');
+    link.placeholder = 'A video’s own address (.mp4, or an .m3u8 or .mpd stream)';
+    const linkGo = el('button', 'btn', 'Superclean');
+    linkGo.onclick = async () => {
+      const found = await eden.copyLink(link.value);
+      if (found.why) { message('Superclean', found.why); return; }
+      openModal((box) => {
+        box.appendChild(el('h3', '', 'What is the video called?'));
+        box.appendChild(el('p', '', 'Used to find its Parents Guide and to name the clean copy.'));
+        const name = el('input', 'field');
+        name.value = found.source.title;
+        box.appendChild(name);
+        const go = () => { found.source.title = name.value.trim() || found.source.title; closeModal(); openSuperclean(found.source); };
+        name.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+        buttons(box, [['Cancel', 'quiet', closeModal], ['Continue', '', go]]);
+        setTimeout(() => name.select(), 50);
+      });
+    };
+    linkRow.append(link, linkGo);
+    body.appendChild(card(linkRow));
+  }
+
+  async function testKey(justSaved) {
+    openModal((box) => {
+      box.appendChild(el('h3', '', justSaved ? 'Checking the new key…' : 'Checking the key…'));
+      const row = el('div', 'loading');
+      row.append(el('div', 'spinner'), el('span', '', 'Asking Claude one tiny question.'));
+      box.appendChild(row);
+    });
+    const r = await eden.testKey('');
+    openModal((box) => {
+      box.appendChild(el('h3', '', r.ok ? '✓ Key works' : 'Key not working'));
+      box.appendChild(el('p', '', r.ok ? 'Claude answered in ' + (r.ms / 1000).toFixed(1) + ' s with ' + (/haiku/.test(r.model) ? 'Haiku' : 'Sonnet') + '. Superclean is ready to use.' : r.problem));
+      buttons(box, [['Close', '', () => { closeModal(); renderSettings(); }]]);
+    });
   }
 
   // ---- Start ----

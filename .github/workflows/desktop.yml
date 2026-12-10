@@ -88,6 +88,10 @@ jobs:
           ELECTRON_INSTALL_ARCH=x64 node node_modules/electron/install.js
           mv node_modules/electron/dist electron-x64
           npx electron-builder --mac --arm64 --publish never -c.electronDist=electron-arm64
+          # FFmpeg, which makes the clean copies, for Intel Macs too.
+          rm -f node_modules/ffmpeg-static/ffmpeg
+          npm_config_arch=x64 node node_modules/ffmpeg-static/install.js
+          file node_modules/ffmpeg-static/ffmpeg
           npx electron-builder --mac --x64 --publish never -c.electronDist=electron-x64
           ls -la dist
       - name: Say why it failed
