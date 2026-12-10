@@ -83,7 +83,9 @@
     $('home').classList.toggle('on', mode === 'home');
     $('settings').classList.toggle('on', mode === 'settings');
     $('superclean').classList.toggle('on', mode === 'superclean');
+    $('youtube').classList.toggle('on', mode === 'youtube');
     if (mode === 'home') { eden.home(); renderHome(); }
+    if (mode === 'youtube') { eden.youtubeOpen(); renderYouTube(); }
     if (mode === 'settings') { eden.openSettings(); renderSettings(); }
     if (mode === 'superclean') eden.superOpen();
     if (mode === 'browse') eden.browse();
@@ -114,6 +116,8 @@
     chip.title = kind === 'warn' ? 'This video has no captions, so cursing cannot be found. Turn captions on in the player if it has them.' : '';
     chip.querySelector('span').textContent = text;
     $('toSuper').classList.toggle('on', mode === 'browse' && !!state.url && !!state.video);
+    $('toYouTube').classList.toggle('on', mode === 'youtube');
+    $('toStremio').classList.toggle('on', mode === 'browse' && /^https:\/\/([a-z0-9-]+\.)*(stremio\.com|strem\.io)\//.test(state.url || ''));
   }
 
   function prettyUrl(url) {
@@ -136,9 +140,9 @@
   function go(text) {
     if (!text.trim()) return;
     mode = 'browse';
-    $('home').classList.remove('on');
-    $('settings').classList.remove('on');
+    for (const id of ['home', 'settings', 'superclean', 'youtube']) $(id).classList.remove('on');
     eden.navigate(text);
+    paintBar();
   }
 
   eden.on('page-state', (s) => {
@@ -148,6 +152,7 @@
       $('home').classList.toggle('on', mode === 'home');
       $('settings').classList.toggle('on', mode === 'settings');
       $('superclean').classList.toggle('on', mode === 'superclean');
+      $('youtube').classList.toggle('on', mode === 'youtube');
     }
     paintBar();
   });
@@ -174,7 +179,8 @@
     apps.textContent = '';
     const chosen = services.filter((s) => (settings.services || []).includes(s.id));
     const all = [...chosen.map((s) => ({ name: s.name, url: s.home, host: new URL(s.home).hostname })),
-      { name: 'YouTube', url: 'https://www.youtube.com/', host: 'www.youtube.com' },
+      { name: 'YouTube', tab: 'youtube', host: 'www.youtube.com' },
+      { name: 'Stremio', url: 'https://web.stremio.com/', host: 'web.stremio.com' },
       { name: 'Browser', url: 'https://www.google.com/', glyph: 'globe', color: '#2e5bba' }];
     all.forEach((a, i) => {
       const b = el('button', 'app');
@@ -200,7 +206,7 @@
       }
       b.appendChild(tile);
       b.appendChild(el('span', '', a.name));
-      b.onclick = () => go(a.url);
+      b.onclick = () => (a.tab ? show(a.tab) : go(a.url));
       apps.appendChild(b);
     });
     const links = $('links');
@@ -982,6 +988,168 @@
       box.appendChild(el('p', '', r.ok ? 'Claude answered in ' + (r.ms / 1000).toFixed(1) + ' s with ' + (/haiku/.test(r.model) ? 'Haiku' : 'Sonnet') + '. Superclean is ready to use.' : r.problem));
       buttons(box, [['Close', '', () => { closeModal(); renderSettings(); }]]);
     });
+  }
+
+  // ---- The YouTube tab: YouTube's videos in edenOS's own layout ----
+
+  let ytQuery = '';
+  let ytLoad = 0;
+  const STREMIO = 'https://web.stremio.com/';
+
+  $('toYouTube').onclick = () => { show('youtube'); };
+  $('toStremio').onclick = () => go(STREMIO);
+
+  // Thumbnails stay blurred until the computer has checked them for nudity, like pictures on web pages.
+  let thumbsOn = false;
+  const thumbs = new Map(); // address → [img, ...]
+  async function checkThumbs() {
+    if (!thumbs.size) return;
+    const list = [...thumbs.keys()].map((a) => [a, a, 'https://www.youtube.com/']);
+    const answers = await eden.picturesAsk(list);
+    for (const [address, imgs] of thumbs) {
+      const a = answers[address];
+      if (a === 'ok' || a === 'hide') {
+        thumbs.delete(address);
+        for (const img of imgs) {
+          if (a === 'ok') img.classList.remove('held');
+          else img.parentElement.appendChild(el('div', 'hidden-note', 'Hidden'));
+        }
+      }
+    }
+  }
+  setInterval(() => { if (mode === 'youtube' && thumbsOn) checkThumbs(); }, 700);
+
+  function videoCard(v) {
+    const b = el('div', 'video');
+    b.tabIndex = 0;
+    const thumb = el('div', 'thumb');
+    if (v) {
+      const img = el('img');
+      const address = 'https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg';
+      if (thumbsOn) {
+        img.classList.add('held');
+        if (!thumbs.has(address)) thumbs.set(address, []);
+        thumbs.get(address).push(img);
+      }
+      img.src = address;
+      img.alt = '';
+      thumb.appendChild(img);
+      if (v.duration) thumb.appendChild(el('em', '', v.duration));
+    }
+    b.appendChild(thumb);
+    if (!v) { b.classList.add('skeleton'); return b; }
+    b.appendChild(el('b', '', v.title));
+    b.appendChild(el('small', '', v.channel));
+    if (v.meta) b.appendChild(el('small', '', v.meta));
+    b.onclick = () => go('https://www.youtube.com/watch?v=' + v.id);
+    b.onkeydown = (e) => { if (e.key === 'Enter') b.onclick(); };
+    if (v.channelId) {
+      const more = el('button', 'more', '⋯');
+      more.title = 'More';
+      more.onclick = (e) => {
+        e.stopPropagation();
+        const following = !!(settings.ytFollowing || {})[v.channelId];
+        openModal((box) => {
+          box.appendChild(el('h3', '', v.channel || 'This channel'));
+          box.appendChild(el('p', '', following ? 'You follow this channel here. Its newest videos show on the YouTube tab.'
+            : 'Follow it here and its newest videos show on the YouTube tab, without signing in.'));
+          buttons(box, [['Close', 'quiet', closeModal], [following ? 'Unfollow' : 'Follow', following ? 'danger' : '', async () => {
+            closeModal();
+            settings.ytFollowing = await eden.ytFollow(v.channelId, v.channel, !following);
+            toast(following ? 'Unfollowed ' + v.channel : 'Following ' + v.channel);
+            if (!ytQuery) renderYouTube();
+          }]]);
+        });
+      };
+      b.appendChild(more);
+    }
+    return b;
+  }
+
+  /** A titled row of videos that fills in when its list has loaded, and goes away if it cannot be loaded. */
+  function shelf(body, title, load, grid, extra) {
+    const head = el('div', 'shelf-title', title);
+    if (extra) head.appendChild(extra);
+    const row = el('div', grid ? 'videos' : 'strip');
+    for (let i = 0; i < 4; i++) row.appendChild(videoCard(null));
+    body.append(head, row);
+    const mine = ytLoad;
+    load().then((answer) => {
+      if (mine !== ytLoad) return;
+      row.textContent = '';
+      const videos = (answer && answer.videos) || [];
+      if (!videos.length) {
+        if (grid) row.appendChild(el('div', 'empty', answer && answer.error ? answer.error : 'Nothing to show.'));
+        else { head.remove(); row.remove(); }
+        return;
+      }
+      videos.slice(0, grid ? 40 : 15).forEach((v) => row.appendChild(videoCard(v)));
+      checkThumbs();
+    });
+  }
+
+  async function renderYouTube() {
+    ytLoad++;
+    thumbs.clear();
+    settings = await eden.settings();
+    thumbsOn = await eden.picturesOn();
+    const root = $('youtube');
+    root.textContent = '';
+    const body = el('div');
+    root.appendChild(body);
+    body.appendChild(el('h1', '', 'YouTube'));
+    const form = el('form', 'yt-search');
+    form.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
+    const input = el('input');
+    input.placeholder = 'Search YouTube';
+    input.value = ytQuery;
+    form.appendChild(input);
+    form.onsubmit = (e) => { e.preventDefault(); ytQuery = input.value.trim(); renderYouTube(); };
+    body.appendChild(form);
+
+    if (ytQuery) {
+      const clear = el('a', '', 'Clear search');
+      clear.onclick = () => { ytQuery = ''; renderYouTube(); };
+      shelf(body, 'Results for “' + ytQuery + '”', () => eden.ytSearch(ytQuery), true, clear);
+      return;
+    }
+    if (await eden.ytSignedIn()) {
+      shelf(body, 'Subscriptions', () => eden.ytOwn('subscriptions'));
+      shelf(body, 'For you', () => eden.ytOwn('home'), true);
+      return;
+    }
+    const sign = card(line('Sign in to YouTube', null, 'Your own feed and subscriptions, here', () => go('https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F')));
+    sign.style.cssText = 'max-width:640px;margin-top:16px';
+    body.appendChild(sign);
+    body.appendChild(el('p', 'note', 'Sign in on Google’s own page and this tab shows your own YouTube. The sign-in stays on this computer, the way a browser keeps it; edenOS never sees your password.'));
+    const following = Object.entries(settings.ytFollowing || {});
+    if (following.length) {
+      shelf(body, 'Following', async () => {
+        const lists = await Promise.all(following.map(([id]) => eden.ytChannel(id)));
+        const videos = lists.flatMap((l) => (l.videos || []).slice(0, 6)).sort((a, b) => (a.meta < b.meta ? 1 : -1));
+        return { videos };
+      });
+    }
+    for (const topic of settings.ytTopics || []) shelf(body, topic, () => eden.ytSearch(topic));
+    const edit = el('a', '', 'Change the subjects');
+    edit.onclick = () => openModal((box) => {
+      box.appendChild(el('h3', '', 'Subjects on the YouTube tab'));
+      box.appendChild(el('p', '', 'One a line. Each becomes a row of videos.'));
+      const t = el('textarea');
+      t.rows = 6;
+      t.value = (settings.ytTopics || []).join('\n');
+      box.appendChild(t);
+      buttons(box, [['Cancel', 'quiet', closeModal], ['Save', '', async () => {
+        closeModal();
+        await save({ ytTopics: t.value.split('\n').map((x) => x.trim()).filter((x) => x).slice(0, 12) });
+        renderYouTube();
+      }]]);
+    });
+    const foot = el('p', 'note', 'Follow a channel with ⋯ on any of its videos and its newest videos appear here. ');
+    foot.style.marginTop = '28px';
+    edit.style.cssText = 'color:var(--green);cursor:pointer';
+    foot.appendChild(edit);
+    body.appendChild(foot);
   }
 
   // ---- Start ----

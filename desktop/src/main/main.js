@@ -17,6 +17,7 @@ const SERVICES = require('../shared/services');
 const transport = require('./transport');
 const copiesModule = require('./copies');
 const picturesModule = require('./pictures');
+const youtubeModule = require('./youtube');
 
 const ROOT = path.join(__dirname, '..', '..');
 const BAR = 56;
@@ -605,6 +606,29 @@ function cleanSource() {
 
 const guides = new Map(); // Parents Guides looked up this session, by title
 
+// ---- The YouTube tab ----
+
+let youtube = null;
+
+function registerYouTube() {
+  const web = session.fromPartition('persist:web');
+  youtube = youtubeModule.create({ fetch: (u, i) => web.fetch(u, i), session: web, BrowserWindow, locale: app.getLocale() });
+  const safe = (fn) => async (...args) => { try { return { videos: await fn(...args) }; } catch (e) { note('YouTube: ' + e.message); return { error: 'YouTube could not be reached.' }; } };
+  ipcMain.handle('yt-search', (e, q) => safe(youtube.search)(String(q)));
+  ipcMain.handle('yt-channel', (e, id) => safe(youtube.channelFeed)(String(id)));
+  ipcMain.handle('yt-own', (e, kind) => safe(kind === 'subscriptions' ? youtube.subscriptions : youtube.home)());
+  ipcMain.handle('yt-signed-in', () => youtube.signedIn().catch(() => false));
+  ipcMain.handle('yt-follow', (e, id, name, on) => {
+    const now = { ...(store.get().ytFollowing || {}) };
+    if (on) now[id] = name; else delete now[id];
+    store.set({ ytFollowing: now });
+    return now;
+  });
+  // Thumbnails and other pictures edenOS shows itself are checked like those on web pages.
+  ipcMain.handle('pictures-ask', (e, list) => (pictureChecker ? JSON.parse(pictureChecker.ask(JSON.stringify(list))) : {}));
+  ipcMain.handle('pictures-on', () => { const s = store.get(); return s.nudity !== 'OFF' && s.checkPictures !== false && model.installed(); });
+}
+
 function registerCopies() {
   ipcMain.handle('copies', () => copies.state());
   ipcMain.handle('copy-source', () => cleanSource());
@@ -697,6 +721,7 @@ function registerShell() {
   ipcMain.handle('home', () => setMode('home'));
   ipcMain.handle('settings-open', () => setMode('settings'));
   ipcMain.handle('superclean-open', () => setMode('superclean'));
+  ipcMain.handle('youtube-open', () => setMode('youtube'));
   ipcMain.handle('browse', () => setMode('browse'));
   ipcMain.handle('navigate', (e, text) => navigate(text));
   ipcMain.handle('back', () => { const h = page.webContents.navigationHistory; if (h.canGoBack()) h.goBack(); });
@@ -790,6 +815,7 @@ app.whenReady().then(async () => {
   setUpMenu();
   registerShell();
   registerCopies();
+  registerYouTube();
   setUpCopies();
   setUpPictures();
   store.onChange(settingsChanged);

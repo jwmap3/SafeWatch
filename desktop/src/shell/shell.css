@@ -166,6 +166,40 @@ textarea:focus, .field:focus { border-color: rgba(34, 181, 115, .55); }
   color: var(--text); box-shadow: 0 12px 30px rgba(0, 0, 0, .4); opacity: 0; pointer-events: none; transition: opacity .25s, transform .35s var(--ease); z-index: 20; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+/* ---- Tabs and the YouTube tab ---- */
+
+.tabs { display: flex; gap: 4px; }
+.tab { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--text-2);
+  transition: background .15s, color .15s; }
+.tab svg { width: 18px; height: 18px; }
+.tab:hover, .tab.on { background: var(--surface-2); color: var(--text); }
+@media (max-width: 980px) { .tab span { display: none; } }
+
+#youtube { padding: 22px 40px 60px; }
+#youtube > div { max-width: 1180px; margin: 0 auto; }
+#youtube h1 { margin: 0 0 12px; font-size: 30px; font-weight: 700; }
+.yt-search { max-width: 640px; height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.yt-search:focus-within { border-color: rgba(34, 181, 115, .55); }
+.yt-search svg { width: 18px; height: 18px; color: var(--text-3); }
+.yt-search input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 15px; }
+.shelf-title { display: flex; align-items: center; gap: 12px; margin: 28px 0 12px; font-size: 17px; font-weight: 600; }
+.shelf-title a { font-size: 13px; font-weight: 500; color: var(--green); cursor: pointer; }
+.videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px 16px; }
+.strip { display: grid; grid-auto-flow: column; grid-auto-columns: 250px; gap: 16px; overflow-x: auto; padding-bottom: 8px; }
+.video { position: relative; border: 0; background: transparent; padding: 0; text-align: left; color: var(--text); }
+.video .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--surface-2); }
+.video .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: filter .35s; }
+.video .thumb img.held { filter: blur(22px) saturate(.6); }
+.video .thumb .hidden-note { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 600; text-shadow: 0 1px 4px #000; }
+.video .thumb em { position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 5px; background: rgba(0, 0, 0, .8); color: #fff; font: 600 11.5px/1.5 system-ui; font-style: normal; }
+.video b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 8px; font-weight: 600; font-size: 14px; line-height: 1.35; }
+.video small { display: block; color: var(--text-3); font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.video .more { position: absolute; right: -4px; top: calc(56.25% + 4px); width: 28px; height: 28px; border-radius: 8px; border: 0; background: transparent; color: var(--text-3); font-size: 18px; line-height: 1; }
+.video .more:hover { background: var(--surface-2); color: var(--text); }
+.video:hover .thumb { box-shadow: 0 0 0 2px rgba(255, 255, 255, .8); }
+.skeleton .thumb { animation: shimmer 1.4s ease-in-out infinite; }
+@keyframes shimmer { 50% { opacity: .5; } }
+
 /* ---- Superclean ---- */
 
 .pill { display: none; align-items: center; gap: 7px; height: 32px; padding: 0 14px 0 10px; border-radius: 999px; border: 0; white-space: nowrap;

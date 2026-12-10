@@ -14,6 +14,8 @@ const DEFAULTS = {
   searchEngine: 'google', blockAdult: true, blockSocial: true, blockPopups: true,
   // Home.
   services: ['netflix', 'hbomax', 'prime', 'disney', 'hulu'],
+  // The YouTube tab: channels followed here ({ id: name }) and subjects shown as shelves.
+  ytFollowing: {}, ytTopics: ['New movie trailers', 'Documentaries', 'Music videos', 'Science explained'],
   quickLinks: [['Google', 'https://www.google.com/'], ['YouTube', 'https://www.youtube.com/'], ['Wikipedia', 'https://en.wikipedia.org/'],
     ['Weather', 'https://weather.com/'], ['Pluto TV', 'https://pluto.tv/'], ['Tubi', 'https://tubitv.com/']],
   pin: '',

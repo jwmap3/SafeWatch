@@ -131,5 +131,20 @@ test('nudity levels each get their own stretches', () => {
   assert.ok(tags.some((t) => t.level === 1 && t.start === 0 && t.end === 21000));
 });
 
+test("YouTube's lists are read in both of its shapes", () => {
+  const Y = require('../src/main/youtube');
+  const answer = { contents: [
+    { videoRenderer: { videoId: 'abc', title: { runs: [{ text: 'A film' }] }, ownerText: { runs: [{ text: 'Chan', navigationEndpoint: { browseEndpoint: { browseId: 'UC1' } } }] },
+      shortViewCountText: { simpleText: '1K views' }, publishedTimeText: { simpleText: '2 days ago' }, lengthText: { simpleText: '3:04' } } },
+    { lockupViewModel: { contentType: 'LOCKUP_CONTENT_TYPE_VIDEO', contentId: 'def', contentImage: { thumbnailViewModel: { overlays: [{ badge: { text: '10:01' } }] } },
+      metadata: { lockupMetadataViewModel: { title: { content: 'Another' }, metadata: { contentMetadataViewModel: { metadataRows: [
+        { metadataParts: [{ text: { content: 'Second channel' } }] }, { metadataParts: [{ text: { content: '5 views' } }, { text: { content: 'now' } }] }] } } } } } },
+    { videoRenderer: { videoId: 'abc', title: { simpleText: 'Again' } } },
+  ] };
+  assert.deepStrictEqual(Y.videosIn(answer), [
+    { id: 'abc', title: 'A film', channel: 'Chan', channelId: 'UC1', meta: '1K views · 2 days ago', duration: '3:04' },
+    { id: 'def', title: 'Another', channel: 'Second channel', channelId: null, meta: '5 views · now', duration: '10:01' }]);
+});
+
 console.log((failed ? 'FAILED ' : 'passed ') + (checked - failed) + ' of ' + checked);
 process.exit(failed ? 1 : 0);
