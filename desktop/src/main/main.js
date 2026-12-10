@@ -18,6 +18,7 @@ const transport = require('./transport');
 const copiesModule = require('./copies');
 const picturesModule = require('./pictures');
 const youtubeModule = require('./youtube');
+const tvModule = require('./tv');
 
 const ROOT = path.join(__dirname, '..', '..');
 const BAR = 56;
@@ -606,6 +607,23 @@ function cleanSource() {
 
 const guides = new Map(); // Parents Guides looked up this session, by title
 
+// ---- Send to TV ----
+
+let tvs = null;
+
+function registerTv() {
+  // The TV is on the home network, so it is reached directly, not through any proxy.
+  tvs = tvModule.create({ fetch: globalThis.fetch, note });
+  ipcMain.handle('tv-find', () => tvs.find(3500));
+  ipcMain.handle('tv-play', async (e, id, device) => {
+    const c = copies.find(id);
+    if (!c) return { error: 'That copy is no longer on this computer.' };
+    try { await tvs.play(device, c.file, c.title); return { ok: true }; } catch (err) { note('TV: ' + err.message); return { error: err.message }; }
+  });
+  ipcMain.handle('tv-control', (e, action) => tvs.control(String(action)));
+  ipcMain.handle('tv-state', () => tvs.state());
+}
+
 // ---- The YouTube tab ----
 
 let youtube = null;
@@ -816,6 +834,7 @@ app.whenReady().then(async () => {
   registerShell();
   registerCopies();
   registerYouTube();
+  registerTv();
   setUpCopies();
   setUpPictures();
   store.onChange(settingsChanged);

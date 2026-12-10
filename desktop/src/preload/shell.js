@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('eden', {
   copyShow: ask('copy-show'), copyCover: ask('copy-cover'), copyAgain: ask('copy-again'), copiesFolder: ask('copies-folder'),
   ytSearch: ask('yt-search'), ytChannel: ask('yt-channel'), ytOwn: ask('yt-own'), ytSignedIn: ask('yt-signed-in'), ytFollow: ask('yt-follow'),
   picturesAsk: ask('pictures-ask'), picturesOn: ask('pictures-on'), youtubeOpen: ask('youtube-open'),
+  tvFind: ask('tv-find'), tvPlay: ask('tv-play'), tvControl: ask('tv-control'), tvState: ask('tv-state'),
   guide: ask('guide'), setKey: ask('key-set'), testKey: ask('key-test'), superclean: ask('superclean-lists'),
   platform: process.platform,
   on: (channel, fn) => {

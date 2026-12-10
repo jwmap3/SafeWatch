@@ -11,7 +11,7 @@
     "postinstall": "node node_modules/electron/install.js",
     "sync": "node scripts/sync.js",
     "start": "node scripts/sync.js && electron .",
-    "test": "node test/filters.test.js && node test/blocking.test.js && node test/superclean.test.js",
+    "test": "node test/filters.test.js && node test/blocking.test.js && node test/superclean.test.js && node test/tv.test.js",
     "dist:win": "node scripts/sync.js && electron-builder --win --publish never",
     "dist:mac": "node scripts/sync.js && electron-builder --mac --publish never"
   },

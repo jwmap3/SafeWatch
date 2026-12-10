@@ -636,6 +636,7 @@
       box.appendChild(el('p', '', copy.summary));
       box.appendChild(card(
         line('Play', null, 'Opens in your video player', () => { closeModal(); eden.copyPlay(copy.id); }),
+        line('Send to TV', null, 'Plays on a smart TV on your home network', () => sendToTv(copy)),
         line('What was taken out', copy.count, 'Read before watching', () => removedList(copy)),
         line('Show in folder', null, 'Where the file is on this computer', () => { closeModal(); eden.copyShow(copy.id); }),
         line('Superclean again', null, 'Pick differently and make it again', async () => {
@@ -649,6 +650,69 @@
         box.appendChild(el('p', '', copy.title + ' will be deleted from this computer.'));
         buttons(box, [['Keep it', 'quiet', closeModal], ['Delete', 'danger', async () => { closeModal(); await eden.copyRemove(copy.id); }]]);
       }], ['Close', 'quiet', closeModal]]);
+    });
+  }
+
+  // ---- Send to TV ----
+
+  async function sendToTv(copy) {
+    openModal((box) => {
+      box.appendChild(el('h3', '', 'Send to TV'));
+      const row = el('div', 'loading');
+      row.append(el('div', 'spinner'), el('span', '', 'Looking for TVs on your home network…'));
+      box.appendChild(row);
+    });
+    const found = await eden.tvFind();
+    openModal((box) => {
+      box.appendChild(el('h3', '', 'Send to TV'));
+      if (!found.length) {
+        box.appendChild(el('p', '', 'No TV that can play a video from this computer was found. Check that the TV is on and on the same Wi-Fi as this computer. ' +
+          'Samsung, LG, Sony and most other smart TVs work; Roku and Fire TV do not take videos this way.'));
+        buttons(box, [['Close', 'quiet', closeModal], ['Look again', '', () => sendToTv(copy)]]);
+        return;
+      }
+      box.appendChild(el('p', '', copy.title));
+      box.appendChild(card(...found.map((tv) => line(tv.name, null, tv.host, async () => {
+        box.textContent = '';
+        box.appendChild(el('h3', '', 'Sending to ' + tv.name + '…'));
+        const answer = await eden.tvPlay(copy.id, tv);
+        if (answer.error) { message('The TV did not play it', answer.error); return; }
+        playingOnTv(copy, tv);
+      }))));
+      buttons(box, [['Close', 'quiet', closeModal]]);
+    });
+  }
+
+  function playingOnTv(copy, tv) {
+    let paused = false;
+    const startedAt = Date.now();
+    openModal((box) => {
+      box.appendChild(el('h3', '', 'Playing on ' + tv.name));
+      box.appendChild(el('p', '', copy.title));
+      const status = el('p', 'note', 'Starting…');
+      box.appendChild(status);
+      const pause = el('button', 'btn quiet', 'Pause');
+      pause.onclick = async () => { const r = await eden.tvControl(paused ? 'resume' : 'pause'); if (r.error) toast(r.error); else { paused = !paused; pause.textContent = paused ? 'Play' : 'Pause'; } };
+      const stop = el('button', 'btn danger', 'Stop');
+      stop.onclick = async () => { clearInterval(timer); await eden.tvControl('stop'); closeModal(); };
+      const hide = el('button', 'btn', 'Close');
+      hide.onclick = () => { clearInterval(timer); closeModal(); toast('Still playing on ' + tv.name + '. Keep edenOS open until it ends.'); };
+      const row = el('div', 'foot-buttons');
+      row.append(pause, stop, hide);
+      box.appendChild(row);
+      const timer = setInterval(async () => {
+        if (!$('modal').classList.contains('on')) { clearInterval(timer); return; }
+        const s = await eden.tvState();
+        if (!s) { status.textContent = 'Stopped.'; clearInterval(timer); return; }
+        if (!s.fetched && Date.now() - startedAt > 15000) {
+          status.textContent = 'The TV has not asked for the video yet. If your computer asked whether edenOS may use the network, choose Allow ' +
+            '(private networks). Check that the TV and this computer are on the same Wi-Fi.';
+          status.style.color = 'var(--amber)';
+        } else if (s.position != null) {
+          status.textContent = (paused ? 'Paused at ' : 'At ') + stamp(s.position) + ' of ' + stamp(copy.durationMs) + '. Keep edenOS open while it plays.';
+          status.style.color = '';
+        }
+      }, 2000);
     });
   }
 
