@@ -56,11 +56,14 @@ jobs:
         shell: bash
         working-directory: desktop
         run: echo "::error title=Windows build::$(tail -n 40 build.log | sed 's/%/%25/g' | tr '\n' '\001' | sed 's/\x01/%0A/g')"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: desktop/dist/EdenOS-Setup.exe
-          retention-days: 3
+      # Put on the Releases page as soon as it is built, so a slow Mac build never holds it back.
+      - name: Put the installer on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "EdenOS test build" --notes "Test builds."
+          gh release upload latest desktop/dist/EdenOS-Setup.exe --clobber
 
   mac:
     needs: test
@@ -98,24 +101,9 @@ jobs:
         if: failure()
         working-directory: desktop
         run: echo "::error title=Mac build::$(tail -n 40 build.log | sed 's/%/%25/g' | tr '\n' '\001' | sed 's/\x01/%0A/g')"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mac
-          path: desktop/dist/EdenOS-mac-*.dmg
-          retention-days: 3
-
-  publish:
-    needs: [windows, mac]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
       - name: Put the installers on the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -laR out
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "EdenOS test build" --notes "Test builds."
-          gh release upload latest out/windows/EdenOS-Setup.exe out/mac/EdenOS-mac-arm64.dmg out/mac/EdenOS-mac-x64.dmg --clobber
+          gh release upload latest desktop/dist/EdenOS-mac-arm64.dmg desktop/dist/EdenOS-mac-x64.dmg --clobber
