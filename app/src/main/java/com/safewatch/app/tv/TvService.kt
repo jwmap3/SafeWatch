@@ -249,6 +249,7 @@ class TvService : Service() {
             val result = try {
                 val made = maker.finish(draft)
                 FilterLog.add("clean copy made: ${made.summary}")
+                Log.i("SafeWatch", "finalized copy made: ${made.summary}")
                 TvState.clearFailure(applicationContext)
                 com.safewatch.app.ui.Sounds.play(applicationContext, com.safewatch.app.ui.Sounds.DONE)
                 TvState.Job(title, "Ready", 100, made = made)
