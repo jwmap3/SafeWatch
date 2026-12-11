@@ -200,6 +200,46 @@ textarea:focus, .field:focus { border-color: rgba(34, 181, 115, .55); }
 .skeleton .thumb { animation: shimmer 1.4s ease-in-out infinite; }
 @keyframes shimmer { 50% { opacity: .5; } }
 
+/* ---- The review before finishing ---- */
+
+#review { padding: 16px 24px 40px; }
+.rv { max-width: 1320px; margin: 0 auto; }
+.rv-top { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.rv-heading { flex: 1; min-width: 0; }
+.rv-heading b { display: block; font-size: 18px; }
+.rv-heading small { display: block; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 980px) { .rv-grid { grid-template-columns: 1fr; } }
+.rv-stage { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; }
+.rv-stage video { width: 100%; height: 100%; object-fit: contain; display: block; transition: filter .08s; }
+.rv-chip { position: absolute; top: 10px; left: 10px; padding: 4px 10px; border-radius: 7px; color: #fff; font-size: 12px; font-weight: 700; display: none; }
+.rv-controls { display: flex; align-items: center; gap: 6px; margin: 10px 0 6px; }
+.rv-controls .btn { height: 34px; padding: 0 12px; }
+.rv-clock { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rv-overview { width: 100%; height: 34px; display: block; cursor: pointer; touch-action: none; }
+.rv-modes { margin: 10px 0; }
+.rv-editor { padding: 14px 16px; margin-top: 8px; }
+.rv-edit-head { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.rv-zoom { width: 100%; height: 78px; display: block; margin: 10px 0 4px; touch-action: none; cursor: ew-resize; }
+.rv-buttons { display: flex; gap: 8px; margin-top: 8px; }
+.rv-buttons .btn { flex: 1; }
+.rv-adds { display: flex; gap: 8px; margin-top: 12px; }
+.rv-adds .btn { flex: 1; }
+.rv-counts { color: var(--text-3); margin: 2px 0 8px; }
+.rv-list { max-height: calc(100vh - 210px); overflow: auto; }
+.rv-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text); text-align: left; }
+.rv-row:first-child { border-top: 0; }
+.rv-row:hover, .rv-row.on { background: var(--surface-2); }
+.rv-row time { color: var(--text-3); width: 58px; flex: none; font-variant-numeric: tabular-nums; }
+.rv-what { flex: 1; min-width: 0; }
+.rv-what > div { display: flex; align-items: center; gap: 8px; }
+.rv-what b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-what small { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
+.rv-badge { padding: 1px 6px; border-radius: 5px; color: #fff; font-size: 10.5px; font-weight: 700; text-transform: uppercase; flex: none; }
+.rv-tick { color: var(--line); font-weight: 700; }
+.rv-tick.done { color: var(--green); }
+.rv-more { color: var(--green); justify-content: center; }
+
 /* ---- Superclean ---- */
 
 .pill { display: none; align-items: center; gap: 7px; height: 32px; padding: 0 14px 0 10px; border-radius: 999px; border: 0; white-space: nowrap;

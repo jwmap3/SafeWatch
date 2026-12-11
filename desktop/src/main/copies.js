@@ -11,6 +11,7 @@ const F = require('../shared/filters');
 const S = require('../shared/streams');
 const SC = require('../shared/superclean');
 const P = require('../shared/cleanplan');
+const R = require('../shared/review');
 const media = require('./media');
 const claudeApi = require('./claude');
 const { Downloader, Stopped, size, duration } = require('./downloader');
@@ -33,6 +34,7 @@ function create(deps) {
   const makingFile = path.join(deps.dataDir, 'making.json');
   const partsRoot = path.join(deps.dataDir, 'download-parts');
   const workDir = path.join(deps.dataDir, 'clean-work');
+  const draftsDir = path.join(deps.dataDir, 'drafts');
   const folder = () => { fs.mkdirSync(deps.videosDir, { recursive: true }); return deps.videosDir; };
 
   let job = null;     // { title, step, percent, detail, movedAt, startedAt, source }
@@ -53,7 +55,81 @@ function create(deps) {
       copies: load().sort((a, b) => b.madeAt - a.madeAt).map((c) => ({ id: c.id, title: c.title, file: c.file, cover: c.cover, summary: c.summary,
         madeAt: c.madeAt, durationMs: c.durationMs, sizeText: sizeOf(c.file), count: c.removed ? P.removedCount(c.removed) : '', superclean: !!(c.source && c.source.superclean) })),
       folder: deps.videosDir,
+      drafts: drafts().map((d) => ({ id: d.id, title: d.title, createdAt: d.createdAt, durationMs: d.durationMs })),
     };
+  }
+
+  // ---- Supercleans waiting for the viewer's review before the copy is written ----
+
+  function draftDir(id) { return path.join(draftsDir, String(id).replace(/[^0-9]/g, '')); }
+  function readDraft(id) {
+    try {
+      const d = JSON.parse(fs.readFileSync(path.join(draftDir(id), 'draft.json'), 'utf8'));
+      return fs.existsSync(d.video) ? d : null;
+    } catch (e) { return null; }
+  }
+  function drafts() {
+    let ids = [];
+    try { ids = fs.readdirSync(draftsDir); } catch (e) { return []; }
+    return ids.map(readDraft).filter((d) => d).sort((a, b) => b.createdAt - a.createdAt);
+  }
+  function draftEdits(id) { try { return JSON.parse(fs.readFileSync(path.join(draftDir(id), 'edits.json'), 'utf8')); } catch (e) { return []; } }
+  function saveEdits(id, edits) {
+    const file = path.join(draftDir(id), 'edits.json');
+    if (!fs.existsSync(path.dirname(file))) return;
+    fs.writeFileSync(file + '.part', JSON.stringify(edits));
+    fs.renameSync(file + '.part', file);
+  }
+
+  /** Keeps the downloaded original and what to take out, ready for review. A video already on the computer stays where it is. */
+  function makeDraft(source, input, info, notes, edits, downloaded) {
+    const id = String(Date.now());
+    const dir = draftDir(id);
+    fs.mkdirSync(dir, { recursive: true });
+    let video = input;
+    if (downloaded) {
+      video = path.join(dir, 'original.mp4');
+      try { fs.renameSync(input, video); } catch (e) { fs.copyFileSync(input, video); fs.rmSync(input, { force: true }); }
+    }
+    fs.writeFileSync(path.join(dir, 'draft.json'), JSON.stringify({ id, title: source.title, durationMs: info.durationMs, audio: info.audio,
+      video, owned: downloaded, source, notes, createdAt: Date.now() }));
+    saveEdits(id, edits);
+    return id;
+  }
+
+  function draft(id) { const d = readDraft(id); return d ? { ...d, edits: draftEdits(id) } : null; }
+
+  function dropDraft(id) {
+    const d = readDraft(id);
+    if (!d) return;
+    fs.rmSync(draftDir(id), { recursive: true, force: true });
+    deps.changed();
+  }
+
+  /** Writes the clean copy of a reviewed Superclean as the viewer left it. Takes its turn like any other copy. */
+  function finalize(id) {
+    const d = readDraft(id);
+    if (!d) throw new Error('This review is no longer on this computer.');
+    if (job) throw new Error('One clean copy is made at a time. Wait for ' + job.title + ' to finish, then finalize this one.');
+    cancelled = false;
+    failure = null;
+    job = { title: d.title, step: 'Writing the clean copy', percent: -1, detail: '', movedAt: Date.now(), startedAt: Date.now(), source: d.source };
+    deps.changed();
+    (async () => {
+      shareFrom = 0; shareTo = 100; lastStep = '';
+      const edits = draftEdits(id);
+      const plan = R.plan(d.durationMs, edits);
+      const made = await writeOut(d.video, d.audio, plan, R.removed(plan, edits), (d.notes || []).concat('reviewed by you'), d.source, true);
+      fs.rmSync(draftDir(id), { recursive: true, force: true });
+      return made;
+    })().then((made) => {
+      deps.note('finalized copy made: ' + made.summary);
+      deps.notify('Clean copy ready', made.title + ': ' + made.summary);
+    }, (e) => {
+      if (e instanceof Stopped || e.stopped) return;
+      failure = { title: d.title, why: (e.message || String(e)) + '. Your review is kept: open it and finalize again.', source: null };
+      deps.notify('Clean copy not made', d.title + ': ' + e.message);
+    }).finally(() => { job = null; deps.changed(); });
   }
 
   function sizeOf(file) { try { return size(fs.statSync(file).size); } catch (e) { return ''; } }
@@ -89,7 +165,8 @@ function create(deps) {
     deps.changed();
     make(source).then((made) => {
       deps.note('clean copy made: ' + made.summary);
-      deps.notify('Clean copy ready', made.title + ': ' + made.summary);
+      if (made.draft) deps.notify('Ready for your review', made.title + ': check what Superclean found, fix anything, then finalize.');
+      else deps.notify('Clean copy ready', made.title + ': ' + made.summary);
     }, (e) => {
       if (e instanceof Stopped || e.stopped) { deps.note('clean copy stopped'); return; }
       const why = e.message || String(e);
@@ -231,16 +308,30 @@ function create(deps) {
     }
     check();
 
-    // Writing the clean copy.
+    // Writing the clean copy, or, for a Superclean, first the viewer's review.
     share(superclean ? 85 : 55, 100);
     const plan = P.plan(durationMs, tags, s);
+    if (superclean && s.supercleanReview !== false) {
+      const draftId = makeDraft(source, input, info, notes, R.edits(plan, found), !/^file:/.test(source.address));
+      dl.finished();
+      fs.rmSync(workDir, { recursive: true, force: true });
+      return { draft: draftId, title: source.title, summary: 'ready for your review' };
+    }
+    const made = await writeOut(input, info.audio, plan, P.removedList(plan, found), notes, source, superclean);
+    dl.finished();
+    fs.rmSync(workDir, { recursive: true, force: true });
+    return made;
+  }
+
+  /** Writes the copy as [plan] says, with its cover and its list of what was taken out. */
+  async function writeOut(input, audio, plan, removedItems, notes, source, superclean) {
     const id = String(Date.now());
     const safe = (source.title || 'Video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Video';
     const output = path.join(folder(), safe + ' (clean' + (superclean ? ', Supercleaned' : '') + ') ' + id.slice(-5) + '.mp4');
     const keptMs = plan.keep.reduce((n, r) => n + r[1] - r[0], 0);
     const writeStarted = Date.now();
     await media.writeCopy(input, output + '.part.mp4', plan, {
-      audio: info.audio, cancelled: () => cancelled,
+      audio, cancelled: () => cancelled,
       onProgress: (ms) => {
         const pct = Math.floor(Math.min(1, ms / Math.max(1, keptMs)) * 100);
         const spent = Date.now() - writeStarted;
@@ -254,10 +345,8 @@ function create(deps) {
     const hasCover = await media.cover(output, coverFile, Math.min(60000, keptMs / 10));
     const summary = [P.summary(plan), ...notes].join('; ');
     const made = { id, title: source.title, file: output, cover: hasCover ? coverFile : '', summary, madeAt: Date.now(), durationMs: keptMs,
-      removed: P.removedList(plan, found), source };
+      removed: removedItems, source };
     store([made, ...load()]);
-    dl.finished();
-    fs.rmSync(workDir, { recursive: true, force: true });
     prune();
     return made;
   }
@@ -520,7 +609,8 @@ function create(deps) {
     return { ok: !problem, problem, ms: Date.now() - started, model: api.model };
   }
 
-  return { state, start, stop, retry, remove, removed, find, prune, checkInterrupted, lookUpGuide, testKey, busy: () => !!job };
+  return { state, start, stop, retry, remove, removed, find, prune, checkInterrupted, lookUpGuide, testKey, busy: () => !!job,
+    draft, saveEdits, finalize, dropDraft };
 }
 
 module.exports = { create };

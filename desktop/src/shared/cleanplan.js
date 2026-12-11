@@ -47,9 +47,14 @@ function without(ranges, cuts) {
 /** { durationMs, keep, mute, blur } for a video [durationMs] long. */
 function plan(durationMs, tags, settings) {
   const on = active(tags, settings);
-  const ranges = (action) => join(on.filter((t) => t.action === action)
-    .map((t) => [Math.min(Math.max(t.start, 0), durationMs), Math.min(Math.max(t.end, 0), durationMs)]).filter((r) => r[1] > r[0]));
-  const skip = ranges('SKIP');
+  const ranges = (action) => on.filter((t) => t.action === action).map((t) => [t.start, t.end]);
+  return fromRanges(durationMs, ranges('SKIP'), ranges('MUTE'), ranges('BLUR'));
+}
+
+/** A plan from stretches of the original to cut, mute and blur, as the review leaves them. */
+function fromRanges(durationMs, cut, mute, blur) {
+  const tidy = (list) => join(list.map((r) => [Math.min(Math.max(r[0], 0), durationMs), Math.min(Math.max(r[1], 0), durationMs)]).filter((r) => r[1] > r[0]));
+  const skip = tidy(cut);
   const keep = [];
   let at = 0;
   for (const s of skip) {
@@ -57,7 +62,7 @@ function plan(durationMs, tags, settings) {
     at = Math.max(at, s[1]);
   }
   if (durationMs - at >= SHORTEST_PIECE_MS || !keep.length) keep.push([at, durationMs]);
-  return { durationMs, keep, mute: without(ranges('MUTE'), skip), blur: without(ranges('BLUR'), skip) };
+  return { durationMs, keep, mute: without(tidy(mute), skip), blur: without(tidy(blur), skip) };
 }
 
 function cutMs(p) { return p.durationMs - p.keep.reduce((n, r) => n + r[1] - r[0], 0); }
@@ -156,4 +161,4 @@ function removedCount(items) {
   return parts.length ? parts.join(' · ') : 'Nothing was taken out';
 }
 
-module.exports = { plan, summary, fromSamples, removedList, removedCount, copyTime, join, cutMs };
+module.exports = { plan, fromRanges, summary, fromSamples, removedList, removedCount, copyTime, join, cutMs };

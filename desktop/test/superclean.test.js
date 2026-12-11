@@ -146,5 +146,30 @@ test("YouTube's lists are read in both of its shapes", () => {
     { id: 'def', title: 'Another', channel: 'Second channel', channelId: null, meta: '5 views · now', duration: '10:01' }]);
 });
 
+test('the review turns what was found into edits and back', () => {
+  const R = require('../src/shared/review');
+  const p = { durationMs: 60000, keep: [[0, 20000], [30000, 60000]], mute: [[1000, 2000]], blur: [[40000, 41500]] };
+  const found = [
+    { start: 1000, end: 2000, kind: 'WORD', what: 'darn', detail: 'oh darn it', source: 'captions' },
+    { start: 21000, end: 22000, kind: 'SCENE', what: 'Severe gore, as it happens', detail: 'a shot', source: 'Claude' },
+    { start: 23000, end: 24000, kind: 'SCENE', what: 'From the Parents Guide', detail: 'the fall', source: 'Claude' },
+    { start: 40000, end: 41500, kind: 'SCENE', what: 'Nudity', detail: '', source: 'the nudity detector' }];
+  const e = R.edits(p, found);
+  assert.deepStrictEqual(e.map((x) => x.act), ['MUTE', 'CUT', 'BLUR']);
+  assert.strictEqual(e[1].what, 'Severe gore, as it happens and From the Parents Guide');
+  assert.strictEqual(e[1].detail, 'a shot; the fall');
+  assert.deepStrictEqual(R.plan(60000, e), p);
+  const blur = R.moveEnd(R.moveStart(e[2], 39000), 43000, 60000);
+  const wasCut = { ...e[1], act: 'BLUR' };
+  const mine = R.added(e, 50000, 60000, 'CUT');
+  const after = R.plan(60000, [e[0], wasCut, blur, mine]);
+  assert.deepStrictEqual(after.keep, [[0, 50000], [53000, 60000]]);
+  assert.deepStrictEqual(after.blur, [[20000, 30000], [39000, 43000]]);
+  assert.strictEqual(R.moveStart(e[2], 99000).start, 41300);
+  assert.deepStrictEqual([R.shift(e[2], 30000, 60000).start, R.shift(e[2], 30000, 60000).end], [58500, 60000]);
+  assert.deepStrictEqual(R.removed(after, [e[0], wasCut, blur, mine]).map((i) => [i.what, i.done]),
+    [['darn', 'MUTED'], ['Severe gore, as it happens and From the Parents Guide', 'BLURRED'], ['Nudity', 'BLURRED'], ['Added by you', 'CUT']]);
+});
+
 console.log((failed ? 'FAILED ' : 'passed ') + (checked - failed) + ' of ' + checked);
 process.exit(failed ? 1 : 0);

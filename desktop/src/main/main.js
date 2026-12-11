@@ -95,10 +95,26 @@ function serveFile(file, extraHeaders) {
   });
 }
 
+/** A video for the review screen, a piece at a time as the player asks, so it can jump anywhere in it. */
+function serveVideo(file, request) {
+  let size = 0;
+  try { size = fs.statSync(file).size; } catch (e) { return new Response('', { status: 404 }); }
+  const head = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cross-Origin-Resource-Policy': 'same-origin' };
+  const m = /bytes=(\d*)-(\d*)/.exec(request.headers.get('range') || '');
+  let from = 0, to = size - 1;
+  if (m) { if (!m[1] && m[2]) from = Math.max(0, size - +m[2]); else { from = +m[1] || 0; if (m[2]) to = Math.min(+m[2], size - 1); } }
+  if (from > to) return new Response('', { status: 416, headers: { 'Content-Range': 'bytes */' + size } });
+  const body = require('stream').Readable.toWeb(fs.createReadStream(file, { start: from, end: to }));
+  return new Response(body, { status: m ? 206 : 200, headers: { ...head, 'Content-Length': String(to - from + 1),
+    ...(m ? { 'Content-Range': 'bytes ' + from + '-' + to + '/' + size } : {}) } });
+}
+
 function handleEden(request) {
   const url = new URL(request.url);
   if (url.hostname === 'model') return model.installed() ? serveFile(model.file()) : new Response('', { status: 404 });
   if (url.hostname !== 'app') return new Response('', { status: 404 });
+  const draftVideo = /^\/__draft\/(\d+)\.mp4$/.exec(url.pathname);
+  if (draftVideo) { const d = copies && copies.draft(draftVideo[1]); return d ? serveVideo(d.video, request) : new Response('', { status: 404 }); }
   const file = path.normalize(path.join(ROOT, decodeURIComponent(url.pathname)));
   if (!file.startsWith(ROOT)) return new Response('', { status: 403 });
   // The detector's page is kept apart from other pages so its engine may use several of the computer's cores.
@@ -661,6 +677,11 @@ function registerCopies() {
     try { copies.start(source); return null; } catch (err) { return err.message; }
   });
   ipcMain.handle('copy-stop', () => copies.stop());
+  ipcMain.handle('draft-get', (e, id) => { const d = copies.draft(id); return d && { id: d.id, title: d.title, durationMs: d.durationMs, edits: d.edits, notes: d.notes }; });
+  ipcMain.handle('draft-save', (e, id, edits) => { copies.saveEdits(id, edits); return true; });
+  ipcMain.handle('draft-finalize', (e, id, edits) => { try { if (edits) copies.saveEdits(id, edits); copies.finalize(id); return null; } catch (err) { return err.message; } });
+  ipcMain.handle('draft-drop', (e, id) => copies.dropDraft(id));
+  ipcMain.handle('review-open', () => setMode('review'));
   ipcMain.handle('copy-retry', () => copies.retry());
   ipcMain.handle('copy-remove', (e, id) => copies.remove(id));
   ipcMain.handle('copy-removed', (e, id) => copies.removed(id));

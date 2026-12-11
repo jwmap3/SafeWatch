@@ -21,7 +21,7 @@ const DEFAULTS = {
   pin: '',
   // Superclean and clean copies. The Claude key is kept encrypted (claudeKeyEnc) where the computer can.
   claudeKey: '', claudeKeyEnc: '', claudeModel: 'claude-sonnet-5-5',
-  supercleanChoices: require('../shared/superclean').DEFAULT, supercleanCut: false, keepCopiesDays: 7, supercleanSpentCents: 0,
+  supercleanChoices: require('../shared/superclean').DEFAULT, supercleanCut: false, supercleanReview: true, keepCopiesDays: 7, supercleanSpentCents: 0,
 };
 
 let file = null;

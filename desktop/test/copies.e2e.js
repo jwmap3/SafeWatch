@@ -88,16 +88,31 @@ const server = http.createServer((req, res) => {
   await finished();
   state = copies.state();
   assert.ok(!state.failure, 'stream failed: ' + JSON.stringify(state.failure));
+  // It waits for the review: the edits are checked, one is widened and a cut is added, then it is finalized.
+  assert.strictEqual(state.drafts.length, 1, 'a draft to review');
+  const draft = copies.draft(state.drafts[0].id);
+  console.log('to review:', draft.edits.map((e) => e.act + ' ' + e.what + ' ' + e.start + '-' + e.end).join('; '));
+  const blurEdit = draft.edits.find((e) => e.act === 'BLUR');
+  assert.ok(blurEdit && blurEdit.start === 10000 && blurEdit.end === 11000, 'the blur is the moment: ' + JSON.stringify(blurEdit));
+  const edited = draft.edits.map((e) => (e.id === blurEdit.id ? { ...e, start: 9500, end: 11500, checked: true } : e))
+    .concat([{ id: 99, start: 30000, end: 32000, act: 'CUT', what: 'Added by you', detail: '', source: 'you', checked: true }]);
+  copies.saveEdits(draft.id, edited);
+  copies.finalize(draft.id);
+  await finished();
+  state = copies.state();
+  assert.ok(!state.failure, 'finalize failed: ' + JSON.stringify(state.failure));
+  assert.strictEqual(state.drafts.length, 0, 'the draft is gone once finalized');
   const stream = state.copies[0];
   console.log('stream:', stream.summary);
   const removed = copies.removed(stream.id);
   console.log('taken out:', removed.map((i) => i.done + ' ' + i.what + ' at ' + i.at + ' for ' + i.len).join('; '));
   const scene = removed.find((i) => i.kind === 'SCENE');
-  assert.ok(scene && scene.done === 'BLURRED' && scene.orig === 10000 && scene.len === 1000, 'the blur should be just the moment: ' + JSON.stringify(scene));
+  assert.ok(scene && scene.done === 'BLURRED' && scene.orig === 9500 && scene.len === 2000, 'the blur should be as reviewed: ' + JSON.stringify(scene));
+  assert.ok(removed.some((i) => i.what === 'Added by you' && i.done === 'CUT'), 'the added cut is in the list');
   assert.ok(removed.some((i) => i.what.toLowerCase() === 'stupid'), 'Claude’s word should be muted');
   assert.ok(notes.some((n) => /failed .*try 2 of 10/.test(n)), 'pieces should have been tried again');
   const p2 = await media.probe(stream.file);
-  assert.ok(Math.abs(p2.durationMs - 40000) < 600 && p2.audio, 'stream copy ' + JSON.stringify(p2));
+  assert.ok(Math.abs(p2.durationMs - 38000) < 600 && p2.audio, 'stream copy, 2 s cut ' + JSON.stringify(p2));
   assert.ok(asked.every((a) => a.key === 'test-key'));
   assert.ok(asked.some((a) => a.system.includes('half a second') || a.images > 0));
   assert.ok(settings.supercleanSpentCents > 0);

@@ -84,6 +84,9 @@
     $('settings').classList.toggle('on', mode === 'settings');
     $('superclean').classList.toggle('on', mode === 'superclean');
     $('youtube').classList.toggle('on', mode === 'youtube');
+    $('review').classList.toggle('on', mode === 'review');
+    if (mode !== 'review') { const v = document.getElementById('rvVideo'); if (v) v.pause(); }
+    if (mode === 'review') eden.reviewOpen();
     if (mode === 'home') { eden.home(); renderHome(); }
     if (mode === 'youtube') { eden.youtubeOpen(); renderYouTube(); }
     if (mode === 'settings') { eden.openSettings(); renderSettings(); }
@@ -140,7 +143,7 @@
   function go(text) {
     if (!text.trim()) return;
     mode = 'browse';
-    for (const id of ['home', 'settings', 'superclean', 'youtube']) $(id).classList.remove('on');
+    for (const id of ['home', 'settings', 'superclean', 'youtube', 'review']) $(id).classList.remove('on');
     eden.navigate(text);
     paintBar();
   }
@@ -153,6 +156,7 @@
       $('settings').classList.toggle('on', mode === 'settings');
       $('superclean').classList.toggle('on', mode === 'superclean');
       $('youtube').classList.toggle('on', mode === 'youtube');
+      $('review').classList.toggle('on', mode === 'review');
     }
     paintBar();
   });
@@ -557,6 +561,7 @@
     const c = copiesState || {};
     if (c.job) shelf.appendChild(makingCard(c.job));
     if (c.failure && !c.job) shelf.appendChild(failedCard(c.failure));
+    for (const d of c.drafts || []) shelf.appendChild(draftCard(d));
     for (const copy of c.copies || []) shelf.appendChild(copyCard(copy));
     if (!shelf.children.length) {
       shelf.appendChild(el('div', 'empty', 'Clean copies you make show here. Play a video on a website, then press Superclean in the bar.'));
@@ -964,7 +969,9 @@
     const chosen = settings.supercleanChoices || L.defaults;
     body.appendChild(card(
       line('What it takes out', chosen.length + ' of ' + L.choices.length, null, () => editChoices('What Superclean takes out', chosen, async (ids) => { await save({ supercleanChoices: ids }); renderSettings(); })),
-      line('Scenes', seg(['Blur', 'Cut out'], settings.supercleanCut ? 1 : 0, (i) => save({ supercleanCut: i === 1 })))));
+      line('Scenes', seg(['Blur', 'Cut out'], settings.supercleanCut ? 1 : 0, (i) => save({ supercleanCut: i === 1 }))),
+      switchLine('Review before the copy is made', settings.supercleanReview !== false, (on) => save({ supercleanReview: on }),
+        'Go through what was found, fix any blur or cut that misses, add your own, then finalize')));
     body.appendChild(el('p', 'note', 'The usual: cursing, real nudity, sex, and severe gore only while it happens. Before each Superclean, the movie’s IMDb Parents Guide is listed so you can pick exactly which moments go.'));
 
     body.appendChild(el('div', 'group', 'Keep scrubbed movies'));
@@ -1214,6 +1221,458 @@
     edit.style.cssText = 'color:var(--green);cursor:pointer';
     foot.appendChild(edit);
     body.appendChild(foot);
+  }
+
+  // ---- The review before a Superclean's copy is written ----
+
+  const ACT_COLOUR = { BLUR: '#E89A2C', CUT: '#D64541', MUTE: '#3D8BFD' };
+  const ACT_WORD = { BLUR: 'Blurred', CUT: 'Cut', MUTE: 'Muted' };
+  let rv = null; // { id, title, durationMs, edits, selected, preview, showWords, stopAt, dragging }
+
+  function draftCard(d) {
+    const c = el('button', 'movie');
+    const poster = el('div', 'poster');
+    poster.innerHTML = svg('sparkle');
+    c.appendChild(poster);
+    const tag = el('span', 'tagline', 'Ready to review');
+    tag.style.color = '#FFD08A';
+    c.appendChild(tag);
+    const info = el('div', 'info');
+    info.appendChild(el('b', '', d.title));
+    info.appendChild(el('small', '', 'Check, fix, then finalize'));
+    c.appendChild(info);
+    c.onclick = () => openReview(d.id);
+    return c;
+  }
+
+  const seconds = (ms) => (ms < 10000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)) + ' s';
+  function stampT(ms, tenths) {
+    ms = Math.max(0, ms);
+    const s = Math.floor(ms / 1000);
+    const base = s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0')
+      : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    return tenths ? base + '.' + Math.floor((ms % 1000) / 100) : base;
+  }
+  const clampN = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+  async function openReview(id) {
+    const d = await eden.draftGet(id);
+    if (!d) { toast('This review is no longer here'); return; }
+    rv = { ...d, selected: -1, preview: true, showWords: false, stopAt: -1, dragging: false, saveTimer: 0 };
+    const first = rv.edits.filter((e) => e.act !== 'MUTE' && !e.checked).sort((a, b) => a.start - b.start)[0];
+    show('review');
+    buildReview();
+    if (first) selectEdit(first.id, false);
+  }
+
+  function saveSoon() {
+    clearTimeout(rv.saveTimer);
+    const mine = rv;
+    rv.saveTimer = setTimeout(() => eden.draftSave(mine.id, mine.edits), 250);
+  }
+
+  function buildReview() {
+    const root = $('review');
+    root.textContent = '';
+    const page = el('div', 'rv');
+    root.appendChild(page);
+    const top = el('div', 'rv-top');
+    const back = el('button', 'btn quiet', '‹ Back');
+    back.onclick = () => { eden.draftSave(rv.id, rv.edits); rv = null; show('home'); };
+    const heading = el('div', 'rv-heading');
+    heading.appendChild(el('b', '', 'Review before finishing'));
+    heading.appendChild(el('small', '', rv.title));
+    const moreB = el('button', 'btn quiet', 'Throw away');
+    moreB.onclick = () => openModal((box) => {
+      box.appendChild(el('h3', '', 'Throw this Superclean away?'));
+      box.appendChild(el('p', '', 'The download and everything found are deleted, and no copy is made.'));
+      buttons(box, [['Keep it', 'quiet', closeModal], ['Throw away', 'danger', async () => { closeModal(); await eden.draftDrop(rv.id); rv = null; show('home'); }]]);
+    });
+    const fin = el('button', 'btn', 'Finalize');
+    fin.onclick = confirmFinalize;
+    top.append(back, heading, moreB, fin);
+    page.appendChild(top);
+
+    const grid = el('div', 'rv-grid');
+    page.appendChild(grid);
+    const left = el('div', 'rv-left');
+    const right = el('div', 'rv-right');
+    grid.append(left, right);
+
+    // The player, shown as the copy will be, with a chip saying what the copy does here.
+    const stage = el('div', 'rv-stage');
+    const video = el('video');
+    video.id = 'rvVideo';
+    video.src = 'eden://app/__draft/' + rv.id + '.mp4';
+    video.preload = 'auto';
+    video.onclick = () => (video.paused ? (rv.stopAt = -1, video.play()) : video.pause());
+    const chip = el('div', 'rv-chip');
+    chip.id = 'rvChip';
+    stage.append(video, chip);
+    left.appendChild(stage);
+
+    const controls = el('div', 'rv-controls');
+    const step = (label, by) => { const b = el('button', 'btn quiet', label); b.onclick = () => { video.pause(); video.currentTime = clampN(video.currentTime + by, 0, rv.durationMs / 1000); }; return b; };
+    const play = el('button', 'btn', '▶');
+    play.id = 'rvPlay';
+    play.onclick = () => (video.paused ? (rv.stopAt = -1, video.play()) : video.pause());
+    const clock = el('span', 'rv-clock');
+    clock.id = 'rvClock';
+    controls.append(step('−5s', -5), step('−0.1', -0.1), play, step('+0.1', 0.1), step('+5s', 5), clock);
+    left.appendChild(controls);
+
+    const overview = el('canvas', 'rv-overview');
+    overview.id = 'rvOverview';
+    left.appendChild(overview);
+    overviewEvents(overview, video);
+
+    const modes = el('div', 'rv-modes');
+    modes.id = 'rvModes';
+    left.appendChild(modes);
+    paintModes();
+
+    const editor = el('div', 'card rv-editor');
+    editor.id = 'rvEditor';
+    left.appendChild(editor);
+
+    const adds = el('div', 'rv-adds');
+    for (const [label, act] of [['+ Blur here', 'BLUR'], ['+ Cut here', 'CUT'], ['+ Mute here', 'MUTE']]) {
+      const b = el('button', 'btn quiet', label);
+      b.style.color = ACT_COLOUR[act];
+      b.onclick = () => addEdit(act);
+      adds.appendChild(b);
+    }
+    left.appendChild(adds);
+
+    right.appendChild(el('div', 'rv-counts'));
+    const list = el('div', 'card rv-list');
+    list.id = 'rvList';
+    right.appendChild(list);
+
+    video.addEventListener('play', () => { play.textContent = '❚❚'; });
+    video.addEventListener('pause', () => { play.textContent = '▶'; });
+    requestAnimationFrame(reviewTick);
+    paintList();
+    paintEditor();
+  }
+
+  function paintModes() {
+    const box = $('rvModes');
+    if (!box) return;
+    box.textContent = '';
+    box.appendChild(seg(['As the copy will be', 'Show everything'], rv.preview ? 0 : 1, (i) => {
+      if (i === 1 && rv.preview) {
+        openModal((m) => {
+          m.appendChild(el('h3', '', 'Show everything?'));
+          m.appendChild(el('p', '', 'The video plays as it is, with nothing blurred, cut or muted, so you can see exactly where each moment starts and ends. What will be taken out is marked on the video.'));
+          buttons(m, [['Cancel', 'quiet', () => { closeModal(); paintModes(); }], ['Show everything', '', () => { closeModal(); rv.preview = false; paintModes(); }]]);
+        });
+        return;
+      }
+      rv.preview = i === 0;
+    }));
+  }
+
+  function selectedEdit() { return rv && rv.edits.find((e) => e.id === rv.selected); }
+
+  function selectEdit(id, seek) {
+    rv.selected = id;
+    const e = selectedEdit();
+    if (e) {
+      frameZoom(e);
+      if (seek) {
+        rv.preview = true;
+        paintModes();
+        rv.stopAt = e.end + 1500;
+        const v = $('rvVideo');
+        v.currentTime = Math.max(0, e.start - 2000) / 1000;
+        v.play();
+      }
+    }
+    paintEditor();
+    paintList();
+  }
+
+  function paintList() {
+    const list = $('rvList');
+    if (!list) return;
+    list.textContent = '';
+    const scenes = rv.edits.filter((e) => e.act !== 'MUTE');
+    const unchecked = scenes.filter((e) => !e.checked).length;
+    const words = rv.edits.length - scenes.length;
+    document.querySelector('.rv-counts').textContent = scenes.length + (scenes.length === 1 ? ' scene' : ' scenes') +
+      (unchecked ? ' · ' + unchecked + ' not checked yet' : ' · all checked') + ' · ' + words + (words === 1 ? ' word' : ' words') + ' muted';
+    const shown = rv.edits.filter((e) => rv.showWords || e.act !== 'MUTE').sort((a, b) => a.start - b.start);
+    if (!shown.length) list.appendChild(el('div', 'empty', 'Nothing is being taken out here. Add a blur or cut where you want one.'));
+    for (const e of shown) {
+      const row = el('button', 'rv-row' + (e.id === rv.selected ? ' on' : ''));
+      row.appendChild(el('time', '', stampT(e.start)));
+      const mid = el('div', 'rv-what');
+      const head = el('div');
+      const badge = el('span', 'rv-badge', ACT_WORD[e.act]);
+      badge.style.background = ACT_COLOUR[e.act];
+      head.append(badge, el('b', '', e.act === 'MUTE' ? '“' + e.what + '”' : e.what));
+      mid.appendChild(head);
+      mid.appendChild(el('small', '', [e.detail, seconds(e.end - e.start) + (e.source ? ' · ' + e.source : '')].filter((x) => x).join(' · ')));
+      row.appendChild(mid);
+      const tick = el('span', 'rv-tick' + (e.checked ? ' done' : ''), '✓');
+      row.appendChild(tick);
+      row.onclick = () => selectEdit(e.id, true);
+      list.appendChild(row);
+    }
+    const toggle = el('button', 'rv-row rv-more', rv.showWords ? 'Hide the muted words' : 'Show the muted words (' + words + ')');
+    toggle.onclick = () => { rv.showWords = !rv.showWords; paintList(); };
+    list.appendChild(toggle);
+  }
+
+  function paintEditor() {
+    const box = $('rvEditor');
+    if (!box) return;
+    const e = selectedEdit();
+    box.style.display = e ? '' : 'none';
+    if (!e) return;
+    box.textContent = '';
+    const head = el('div', 'rv-edit-head');
+    const badge = el('span', 'rv-badge', ACT_WORD[e.act]);
+    badge.style.background = ACT_COLOUR[e.act];
+    head.append(badge, el('b', '', e.act === 'MUTE' ? '“' + e.what + '”' : e.what));
+    box.appendChild(head);
+    if (e.detail) box.appendChild(el('p', 'note', e.detail));
+    const zoom = el('canvas', 'rv-zoom');
+    zoom.id = 'rvZoom';
+    box.appendChild(zoom);
+    zoomEvents(zoom);
+    box.appendChild(el('p', 'note', 'From ' + stampT(e.start, true) + ' to ' + stampT(e.end, true) + ' · ' + seconds(e.end - e.start) +
+      '. Drag the edges, or the middle to move it. Or pause on the right frame and use Start here or End here.'));
+    const row1 = el('div', 'rv-buttons');
+    const btn = (label, cls, fn) => { const b = el('button', 'btn ' + (cls || 'quiet'), label); b.onclick = fn; return b; };
+    const v = $('rvVideo');
+    row1.append(
+      btn('Start here', '', () => changeEdit({ ...e, start: clampN(Math.round(v.currentTime * 1000), 0, e.end - 200) })),
+      btn('End here', '', () => changeEdit({ ...e, end: clampN(Math.round(v.currentTime * 1000), e.start + 200, rv.durationMs) })),
+      btn('Play it', '', () => { rv.stopAt = e.end + 1500; v.currentTime = Math.max(0, e.start - 2000) / 1000; v.play(); }));
+    box.appendChild(row1);
+    const row2 = el('div', 'rv-buttons');
+    if (e.act !== 'MUTE') row2.appendChild(btn(e.act === 'BLUR' ? 'Cut it instead' : 'Blur it instead', 'quiet', () => changeEdit({ ...e, act: e.act === 'BLUR' ? 'CUT' : 'BLUR' })));
+    row2.appendChild(btn('Keep it in', 'quiet', () => keepIn(e)));
+    row2.appendChild(btn(e.checked ? '✓ Checked' : '✓ Looks right', e.checked ? 'quiet' : '', () => looksRight(e)));
+    box.appendChild(row2);
+  }
+
+  function changeEdit(e, quiet) {
+    const i = rv.edits.findIndex((x) => x.id === e.id);
+    if (i < 0) return;
+    rv.edits[i] = e;
+    if (!quiet) { saveSoon(); paintEditor(); paintList(); }
+  }
+
+  function keepIn(e) {
+    rv.edits = rv.edits.filter((x) => x.id !== e.id);
+    saveSoon();
+    const next = rv.edits.filter((x) => x.act !== 'MUTE' && !x.checked && x.start > e.start).sort((a, b) => a.start - b.start)[0];
+    selectEdit(next ? next.id : -1, false);
+    openModal((box) => {
+      box.appendChild(el('h3', '', ACT_WORD[e.act] + ' removed'));
+      box.appendChild(el('p', '', 'This part stays in the copy.'));
+      buttons(box, [['Undo', 'quiet', () => { closeModal(); rv.edits.push(e); saveSoon(); selectEdit(e.id, false); }], ['OK', '', closeModal]]);
+    });
+  }
+
+  function looksRight(e) {
+    changeEdit({ ...e, checked: true });
+    const rest = rv.edits.filter((x) => x.act !== 'MUTE' && !x.checked);
+    const next = rest.filter((x) => x.start >= e.start).sort((a, b) => a.start - b.start)[0] || rest.sort((a, b) => a.start - b.start)[0];
+    if (next) selectEdit(next.id, true); else { toast('Every scene is checked. Finalize when you are ready.'); paintList(); }
+  }
+
+  function addEdit(act) {
+    const v = $('rvVideo');
+    v.pause();
+    const start = clampN(Math.round(v.currentTime * 1000), 0, Math.max(0, rv.durationMs - 200));
+    const e = { id: rv.edits.reduce((m, x) => Math.max(m, x.id), 0) + 1, start, end: Math.min(rv.durationMs, start + (act === 'MUTE' ? 1000 : 3000)),
+      act, what: 'Added by you', detail: '', source: 'you', checked: true };
+    rv.edits.push(e);
+    saveSoon();
+    selectEdit(e.id, false);
+    toast('Added. Drag its edges to fit the moment.');
+  }
+
+  function confirmFinalize() {
+    const scenes = rv.edits.filter((e) => e.act !== 'MUTE');
+    const unchecked = scenes.filter((e) => !e.checked).length;
+    const n = (act) => rv.edits.filter((e) => e.act === act).length;
+    openModal((box) => {
+      box.appendChild(el('h3', '', 'Make the clean copy?'));
+      box.appendChild(el('p', '', n('BLUR') + ' blurred, ' + n('CUT') + ' cut, ' + n('MUTE') + ' muted.' +
+        (unchecked ? ' ' + unchecked + (unchecked === 1 ? ' scene has' : ' scenes have') + ' not been checked yet.' : '')));
+      box.appendChild(el('p', '', 'The copy is written as you left it.'));
+      buttons(box, [['Keep reviewing', 'quiet', closeModal], ['Finalize', '', async () => {
+        closeModal();
+        $('rvVideo').pause();
+        const problem = await eden.draftFinalize(rv.id, rv.edits);
+        if (problem) { message('Not yet', problem); return; }
+        toast('Making the clean copy of ' + rv.title + '. Follow it on Home.');
+        rv = null;
+        show('home');
+      }]]);
+    });
+  }
+
+  // As the copy will be: a blur is shown blurred, a cut is jumped over, a silence is silent.
+  function reviewTick() {
+    if (!rv || mode !== 'review') return;
+    const v = $('rvVideo');
+    if (!v) return;
+    const at = v.currentTime * 1000;
+    if (rv.stopAt >= 0 && at >= rv.stopAt && !v.paused) { v.pause(); rv.stopAt = -1; }
+    const here = rv.edits.filter((e) => at >= e.start && at < e.end);
+    const cut = here.find((e) => e.act === 'CUT');
+    const blur = here.some((e) => e.act === 'BLUR');
+    const mute = here.some((e) => e.act === 'MUTE');
+    const live = rv.preview && !rv.dragging;
+    if (live && cut && !v.paused) v.currentTime = Math.min(cut.end, rv.durationMs - 1) / 1000;
+    v.style.filter = live && blur ? 'blur(34px)' : '';
+    v.muted = live && (mute || !!cut);
+    const chip = $('rvChip');
+    const label = cut ? (live ? 'CUT · skipped in the copy' : 'WILL BE CUT') : blur ? (live ? 'BLURRED in the copy' : 'WILL BE BLURRED') : mute ? (live ? 'MUTED in the copy' : 'WILL BE MUTED') : '';
+    chip.textContent = label;
+    chip.style.display = label ? '' : 'none';
+    chip.style.background = ACT_COLOUR[cut ? 'CUT' : blur ? 'BLUR' : 'MUTE'];
+    $('rvClock').textContent = stampT(at, true) + ' / ' + stampT(rv.durationMs);
+    drawOverview();
+    drawZoom();
+    requestAnimationFrame(reviewTick);
+  }
+
+  function fitCanvas(c) {
+    const r = c.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return [g, r.width, r.height];
+  }
+
+  function drawOverview() {
+    const c = $('rvOverview');
+    if (!c) return;
+    const [g, w, h] = fitCanvas(c);
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = '#26262b';
+    g.fillRect(0, h * 0.2, w, h * 0.6);
+    const x = (t) => clampN(t / rv.durationMs * w, 0, w);
+    for (const e of rv.edits) {
+      g.fillStyle = ACT_COLOUR[e.act];
+      const top = e.act === 'MUTE' ? h * 0.62 : h * 0.2;
+      g.fillRect(x(e.start), top, Math.max(2, x(e.end) - x(e.start)), h * 0.8 - top);
+    }
+    const s = selectedEdit();
+    if (s) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect(x(s.start) - 2, h * 0.08, Math.max(4, x(s.end) - x(s.start)) + 4, h * 0.84); }
+    g.fillStyle = '#fff';
+    g.fillRect(x($('rvVideo').currentTime * 1000) - 1, 0, 2, h);
+  }
+
+  function overviewEvents(c, v) {
+    const at = (ev) => clampN((ev.clientX - c.getBoundingClientRect().left) / c.getBoundingClientRect().width, 0, 1) * rv.durationMs;
+    let down = false;
+    c.onpointerdown = (ev) => { down = true; c.setPointerCapture(ev.pointerId); rv.stopAt = -1; v.pause(); v.currentTime = at(ev) / 1000; };
+    c.onpointermove = (ev) => { if (down) v.currentTime = at(ev) / 1000; };
+    c.onpointerup = (ev) => {
+      down = false;
+      const t = at(ev);
+      const slop = rv.durationMs / 200;
+      const hit = rv.edits.filter((e) => (rv.showWords || e.act !== 'MUTE') && t >= e.start - slop && t <= e.end + slop).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
+      if (hit && hit.id !== rv.selected) selectEdit(hit.id, false);
+    };
+  }
+
+  // A close-up of the timeline around the one being checked, to drag its edges on.
+  let zoomFrom = 0, zoomTo = 10000;
+  function frameZoom(e) {
+    const pad = Math.max(3000, (e.end - e.start) / 2);
+    zoomFrom = Math.max(0, e.start - pad);
+    zoomTo = Math.min(rv.durationMs, e.end + pad);
+    if (zoomTo - zoomFrom < 6000) zoomTo = Math.min(rv.durationMs, zoomFrom + 6000);
+  }
+
+  function drawZoom() {
+    const c = $('rvZoom');
+    const e = selectedEdit();
+    if (!c || !e) return;
+    const [g, w, h] = fitCanvas(c);
+    g.clearRect(0, 0, w, h);
+    const top = h * 0.32, bottom = h * 0.92;
+    const x = (t) => (t - zoomFrom) / Math.max(1, zoomTo - zoomFrom) * w;
+    g.fillStyle = '#2a2a2f';
+    g.fillRect(0, top, w, bottom - top);
+    g.font = '11px system-ui';
+    for (let s = Math.ceil(zoomFrom / 1000) * 1000; s < zoomTo; s += 1000) {
+      const tall = s % 5000 === 0;
+      g.fillStyle = '#5a5a62';
+      g.fillRect(x(s) - 0.5, top - (tall ? 10 : 5), 1, tall ? 10 : 5);
+      if (tall) { g.fillStyle = '#9a9aa4'; g.fillText(stampT(s), x(s) + 3, top - 12); }
+    }
+    for (const o of rv.edits) if (o.id !== e.id && o.end > zoomFrom && o.start < zoomTo) {
+      g.fillStyle = ACT_COLOUR[o.act] + '55';
+      g.fillRect(x(o.start), top, x(o.end) - x(o.start), bottom - top);
+    }
+    g.fillStyle = ACT_COLOUR[e.act] + '88';
+    g.fillRect(x(e.start), top, x(e.end) - x(e.start), bottom - top);
+    g.fillStyle = ACT_COLOUR[e.act];
+    for (const edge of [x(e.start), x(e.end)]) {
+      g.beginPath();
+      g.roundRect(edge - 4, top - 6, 8, bottom - top + 12, 4);
+      g.fill();
+    }
+    g.fillStyle = '#fff';
+    const p = x($('rvVideo').currentTime * 1000);
+    if (p >= 0 && p <= w) g.fillRect(p - 1, top - 14, 2, h);
+  }
+
+  function zoomEvents(c) {
+    let grab = 0, grabAt = 0, original = null;
+    const v = $('rvVideo');
+    const tAt = (ev) => { const r = c.getBoundingClientRect(); return clampN(zoomFrom + (ev.clientX - r.left) / r.width * (zoomTo - zoomFrom), 0, rv.durationMs); };
+    const xOf = (t) => (t - zoomFrom) / Math.max(1, zoomTo - zoomFrom) * c.getBoundingClientRect().width;
+    c.onpointerdown = (ev) => {
+      const e = selectedEdit();
+      if (!e) return;
+      c.setPointerCapture(ev.pointerId);
+      v.pause();
+      rv.stopAt = -1;
+      const px = ev.clientX - c.getBoundingClientRect().left;
+      const ds = Math.abs(px - xOf(e.start)), de = Math.abs(px - xOf(e.end));
+      grab = ds <= 12 && ds <= de ? 1 : de <= 12 ? 2 : px > xOf(e.start) && px < xOf(e.end) ? 3 : 4;
+      grabAt = tAt(ev);
+      original = e;
+      rv.dragging = grab !== 4;
+      if (grab === 4) v.currentTime = grabAt / 1000;
+    };
+    c.onpointermove = (ev) => {
+      if (!grab) return;
+      const t = Math.round(tAt(ev) / 100) * 100;
+      if (grab === 1) { const m = { ...original, start: clampN(t, 0, original.end - 200) }; changeEdit(m, true); v.currentTime = m.start / 1000; }
+      if (grab === 2) { const m = { ...original, end: clampN(t, original.start + 200, rv.durationMs) }; changeEdit(m, true); v.currentTime = m.end / 1000; }
+      if (grab === 3) {
+        const by = clampN(Math.round((tAt(ev) - grabAt) / 100) * 100, -original.start, rv.durationMs - original.end);
+        const m = { ...original, start: original.start + by, end: original.end + by };
+        changeEdit(m, true);
+        v.currentTime = m.start / 1000;
+      }
+      if (grab === 4) v.currentTime = tAt(ev) / 1000;
+    };
+    c.onpointerup = () => {
+      const was = grab;
+      grab = 0;
+      rv.dragging = false;
+      if (was >= 1 && was <= 3) {
+        const e = selectedEdit();
+        if (e && (e.start < zoomFrom + 500 || e.end > zoomTo - 500)) frameZoom(e);
+        saveSoon();
+        paintEditor();
+        paintList();
+      }
+    };
   }
 
   // ---- Start ----
