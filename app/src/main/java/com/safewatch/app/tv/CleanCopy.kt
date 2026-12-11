@@ -320,6 +320,17 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
                 val kept = TagStore.load(context, source.key).filter { it.source != Tag.SOURCE_SCAN }
                 TagStore.save(context, source.key, source.title, kept + found) // the live player benefits too
             }
+        } else if (settings.nudity != Strictness.OFF) {
+            // Checked before: what that check found is used, held to the same rule and named in the list, as a new check's would be.
+            val partial = !superclean || asked?.remove?.contains("immodesty") == true
+            tags.removeAll { it.source == Tag.SOURCE_SCAN && !partial && it.level < 2 }
+            removals += tags.filter { it.source == Tag.SOURCE_SCAN }.map {
+                com.safewatch.core.Removal(it.startMs, it.endMs, com.safewatch.core.Removal.Kind.SCENE, nudityName(it.level), "", "the nudity detector")
+            }
+        }
+        // Scenes marked by hand, named as such.
+        removals += tags.filter { it.source == Tag.SOURCE_MANUAL && it.category != Category.LANGUAGE }.map {
+            com.safewatch.core.Removal(it.startMs, it.endMs, com.safewatch.core.Removal.Kind.SCENE, "Marked by you", "", "you")
         }
         check()
 

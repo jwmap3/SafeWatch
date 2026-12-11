@@ -214,7 +214,7 @@ PY
   adb logcat -d -s SafeWatch:I | grep -i "clean copy\|superclean\|parents guide" | tee -a "$OUT/summary.txt"
   # The review before the copy is made: open it from Home, check one, move on, then finalize.
   home;                   sleep 4; shot 22g-home-review 1
-  tap "Test clip";        shot 22g2-review 6
+  tap "Review";           shot 22g2-review 6
   tap_scrolling "✓ Looks right"; shot 22g3-review-checked 4
   tap "Finalize";         shot 22g4-finalize-ask 2
   tap "FINALIZE";         shot 22g5-finalizing 4
