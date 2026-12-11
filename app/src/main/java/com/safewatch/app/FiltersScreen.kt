@@ -586,7 +586,14 @@ class FiltersScreen(private val activity: MainActivity) {
                 Prefs.setKeepCopiesDays(ctx, days[it])
             }))
         })
-        column.addView(Ui.caption(ctx, "Then they are deleted to free up space."))
+        column.addView(Ui.caption(ctx, "Then they are deleted from edenOS to free up space."))
+        if (com.safewatch.app.tv.Gallery.supported) {
+            column.addView(Ui.card(ctx).apply {
+                addView(Ui.switchRow(ctx, "Also save to Gallery", Prefs.saveToGallery(ctx)) { Prefs.setSaveToGallery(ctx, it) })
+            })
+            column.addView(Ui.caption(ctx, "Each finished copy is also put in your Gallery, under Movies › edenOS, to watch there or in any " +
+                "video app. The Gallery's copy is yours to keep: it stays when edenOS deletes its own."))
+        }
 
         column.addView(Ui.sectionHeader(ctx, "Claude"))
         column.addView(Ui.card(ctx).apply {

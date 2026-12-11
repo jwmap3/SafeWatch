@@ -84,6 +84,60 @@ object ScrubbedSheet {
             Sheet.pressable(this)
             setOnClickListener { sheet.swap { removedList(activity, sheet, copy, onChanged) } }
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(activity, 14) })
+        // In the phone's Gallery too: open it there, or put it there (copies made before this, or with the switch off).
+        if (Gallery.supported) {
+            val inGallery = Gallery.has(activity, copy.gallery)
+            lateinit var galleryText: TextView
+            body.addView(LinearLayout(activity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.rounded(Ui.color(activity, R.color.fill), Ui.dp(activity, 14).toFloat())
+                setPadding(Ui.dp(activity, 14), Ui.dp(activity, 12), Ui.dp(activity, 10), Ui.dp(activity, 12))
+                addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(activity).apply {
+                        text = if (inGallery) "In your Gallery" else "Save to Gallery"
+                        textSize = 15f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                        setTextColor(Ui.color(activity, R.color.text))
+                    })
+                    galleryText = TextView(activity).apply {
+                        text = if (inGallery) "Movies › edenOS · tap to watch it there" else "To watch it in the Gallery or any video app"
+                        textSize = 13f
+                        setTextColor(Ui.color(activity, R.color.text_secondary))
+                    }
+                    addView(galleryText)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(TextView(activity).apply {
+                    text = if (inGallery) "\u2713" else "\u203A"
+                    textSize = if (inGallery) 18f else 24f
+                    setTextColor(Ui.color(activity, if (inGallery) R.color.accent else R.color.text_secondary))
+                })
+                foreground = Ui.ripple(activity)
+                Sheet.pressable(this)
+                var saving = false
+                setOnClickListener {
+                    val where = copy.gallery
+                    if (Gallery.has(activity, where)) {
+                        try {
+                            activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW)
+                                .setDataAndType(android.net.Uri.parse(where), "video/mp4").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        } catch (e: Exception) { Ui.toast(activity, "Open the Gallery and look in Movies › edenOS") }
+                        return@setOnClickListener
+                    }
+                    if (saving) return@setOnClickListener
+                    saving = true
+                    galleryText.text = "Saving…"
+                    Thread {
+                        val done = CleanCopy.toGallery(activity, copy)
+                        activity.runOnUiThread {
+                            saving = false
+                            galleryText.text = if (done != null) "Saved in Movies › edenOS · tap to watch it there" else "Could not be saved. Is the phone full?"
+                            if (done != null) Ui.toast(activity, "Saved to your Gallery")
+                        }
+                    }.start()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(activity, 14) })
+        }
         body.addView(LinearLayout(activity).apply {
             addView(choice(activity, "Send to TV", R.drawable.ic_cast, primary = true) {
                 sheet.swap { pickTv(activity, sheet, copy, onChanged) }
@@ -117,7 +171,7 @@ object ScrubbedSheet {
             setOnClickListener {
                 if (!armed) {
                     armed = true
-                    label.text = "Tap again to delete"
+                    label.text = if (Gallery.has(activity, copy.gallery)) "Tap again · the Gallery's copy stays" else "Tap again to delete"
                     background = Ui.rounded(Color.argb(40, 224, 72, 72), Ui.dp(activity, 14).toFloat())
                     postDelayed({ if (armed) { armed = false; label.text = "Delete"; background = Ui.rounded(Ui.color(activity, R.color.fill), Ui.dp(activity, 14).toFloat()) } }, 3500)
                 } else {

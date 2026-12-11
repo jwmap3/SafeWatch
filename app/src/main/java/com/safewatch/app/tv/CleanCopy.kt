@@ -136,6 +136,11 @@ data class CleanCopyFile(val file: File, val title: String, val summary: String,
     /** The cover picture made from the video, or null if there is none. */
     val thumb: File? get() = File(file.parentFile, file.nameWithoutExtension + ".jpg").takeIf { it.exists() }
 
+    /** Where the copy is in the phone's Gallery, if it was put there. */
+    val gallery: String? get() = try {
+        JSONObject(File(file.parentFile, file.nameWithoutExtension + ".json").readText()).optString("gallery").takeIf { it.isNotEmpty() }
+    } catch (e: Exception) { null }
+
     /** What was taken out, one entry per scene and word, or null for a copy made before edenOS kept this list. */
     val removed: List<com.safewatch.core.RemovedItem>? get() =
         File(file.parentFile, file.nameWithoutExtension + ".removed.json").takeIf { it.exists() }
@@ -419,7 +424,14 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         File(folder(context), "$id.json").writeText(JSONObject()
             .put("title", source.title).put("summary", summary).put("madeAt", System.currentTimeMillis())
             .put("durationMs", plan.keep.sumOf { it.last - it.first }).put("key", source.key).put("source", source.toJson()).toString())
-        return CleanCopyFile(output, source.title, summary, System.currentTimeMillis(), plan.durationMs)
+        val made = CleanCopyFile(output, source.title, summary, System.currentTimeMillis(), plan.durationMs)
+        if (Prefs.saveToGallery(context) && Gallery.supported) {
+            share(97, 100)
+            report("Saving to your Gallery", -1)
+            val where = toGallery(context, made)
+            com.safewatch.app.data.FilterLog.add("copy: " + if (where != null) "saved to the Gallery" else "could not be saved to the Gallery")
+        }
+        return made
     }
 
     private fun check() {
@@ -812,6 +824,14 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         }
 
         fun delete(copy: CleanCopyFile) = delete(copy.file)
+
+        /** Puts [copy] in the phone's Gallery and remembers where. Call off the main thread: a movie takes a little while. */
+        fun toGallery(context: Context, copy: CleanCopyFile): String? {
+            val uri = Gallery.save(context, copy.file, copy.title)?.toString() ?: return null
+            val meta = File(copy.file.parentFile, copy.file.nameWithoutExtension + ".json")
+            try { meta.writeText(JSONObject(meta.readText()).put("gallery", uri).toString()) } catch (e: Exception) { /* still in the Gallery */ }
+            return uri
+        }
 
         fun delete(video: File) {
             video.delete()

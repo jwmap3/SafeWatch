@@ -223,6 +223,11 @@ object Prefs {
 
     fun setKeepCopiesDays(ctx: Context, days: Int) = prefs(ctx).edit().putInt("keepCopiesDays", days).apply()
 
+    /** Whether each finished clean copy is also put in the phone's Gallery (the usual). */
+    fun saveToGallery(ctx: Context): Boolean = prefs(ctx).getBoolean("saveToGallery", true)
+
+    fun setSaveToGallery(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("saveToGallery", on).apply()
+
     /** Whether the browser refuses adult websites. */
     fun blockAdult(ctx: Context): Boolean = prefs(ctx).getBoolean("blockAdult", true)
 
