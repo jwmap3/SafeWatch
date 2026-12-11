@@ -44,7 +44,12 @@ object TvState {
         val startedAt: Long = 0,
         /** When the work last moved on, to tell working from stuck. */
         val movedAt: Long = 0,
-    )
+        /** A Superclean done and waiting for the viewer's review before the copy is written. */
+        val draft: Draft? = null,
+    ) {
+        /** Whether the work is over, with a copy or a draft to review. */
+        val finished: Boolean get() = made != null || draft != null
+    }
 
     /** How long without any progress before the viewer is told it may be stuck. */
     const val STALL_MS = 3 * 60_000L
@@ -97,6 +102,8 @@ class TvService : Service() {
     private var making: CleanCopy? = null
     private var foreground = false
     private val waiting = ArrayDeque<Pair<CleanSource, String?>>()
+    /** Reviewed Supercleans to write, in the order they were finalized; they go before new copies. */
+    private val finishing = ArrayDeque<File>()
     private var server: FileServer? = null
     /** A website's video passed on to the TV through the phone while it plays in the TV's own player. */
     private var proxy: com.safewatch.core.tv.StreamProxy? = null
@@ -116,6 +123,7 @@ class TvService : Service() {
         CleanCopy.deleteOld(this)
         when (intent?.action) {
             ACTION_PREPARE -> prepare(CleanSource.fromJson(intent.getStringExtra(EXTRA_SOURCE) ?: return START_NOT_STICKY), intent.getStringExtra(EXTRA_REPLACES))
+            ACTION_FINISH -> finish(File(intent.getStringExtra(EXTRA_FILE) ?: return START_NOT_STICKY))
             ACTION_CANCEL -> making?.cancelled = true
             ACTION_DROP -> intent.getStringExtra(EXTRA_TITLE)?.let { title ->
                 waiting.removeAll { it.first.title == title }
@@ -169,15 +177,16 @@ class TvService : Service() {
         FilterLog.add("clean copy started: ${source.title}")
         worker.execute {
             val result = try {
-                val made = maker.make(source)
-                // Made again (with a Superclean): the new copy takes the old one's place.
-                replaces?.let { CleanCopy.delete(File(it)) }
+                val made = maker.make(source, replaces)
+                // Made again (with a Superclean): the new copy takes the old one's place. A draft does that once finalized.
+                if (made.copy != null) replaces?.let { CleanCopy.delete(File(it)) }
                 FilterLog.add("clean copy made: ${made.summary}")
                 Log.i("SafeWatch", "clean copy made: ${made.summary}")
                 TvState.clearFailure(applicationContext)
-                // A soft chime: the scrubbed movie is ready.
+                // A soft chime: the scrubbed movie is ready, or ready to review.
                 com.safewatch.app.ui.Sounds.play(applicationContext, com.safewatch.app.ui.Sounds.DONE)
-                TvState.Job(source.title, "Ready", 100, made = made)
+                if (made.draft != null) TvState.Job(source.title, "Ready to review", 100, draft = made.draft)
+                else TvState.Job(source.title, "Ready", 100, made = made.copy)
             } catch (e: Exception) {
                 Log.i("SafeWatch", "clean copy failed", e)
                 FilterLog.add("clean copy not made: ${e.message}")
@@ -195,10 +204,69 @@ class TvService : Service() {
                 TvState.job = result
                 TvState.changed()
                 refresh()
+                if (result.finished) notifyDone(result)
+                nextJob()
+            }
+        }
+    }
+
+    /** After each job: a reviewed Superclean to write, else the next copy waiting, else nothing. */
+    private fun nextJob() {
+        val draft = finishing.removeFirstOrNull()
+        if (draft != null) { finish(draft); return }
+        val next = waiting.removeFirstOrNull()
+        TvState.queued = waiting.map { it.first.title }
+        if (next != null) prepare(next.first, next.second) else finishIfIdle()
+    }
+
+    /** Writes the clean copy of a Superclean the viewer has reviewed and finalized. */
+    private fun finish(dir: File) {
+        val draft = Draft(dir)
+        if (!draft.exists()) { finishIfIdle(); return }
+        if (making != null) {
+            if (dir !in finishing) finishing += dir
+            TvState.queued = finishing.map { Draft(it).title } + waiting.map { it.first.title }
+            TvState.changed()
+            return
+        }
+        val started = System.currentTimeMillis()
+        val title = draft.title
+        val maker = CleanCopy(applicationContext) { step, percent, detail ->
+            val was = TvState.job
+            val moved = was == null || was.step != step || was.percent != percent || was.detail != detail
+            TvState.job = TvState.Job(title, step, percent, detail = detail, startedAt = started,
+                movedAt = if (moved) System.currentTimeMillis() else was?.movedAt ?: started)
+            TvState.changed()
+            refresh()
+        }
+        making = maker
+        TvState.job = TvState.Job(title, "Writing the clean copy", -1, startedAt = started, movedAt = started)
+        TvState.changed()
+        hold()
+        refresh()
+        FilterLog.add("finalizing: $title")
+        worker.execute {
+            val result = try {
+                val made = maker.finish(draft)
+                FilterLog.add("clean copy made: ${made.summary}")
+                TvState.clearFailure(applicationContext)
+                com.safewatch.app.ui.Sounds.play(applicationContext, com.safewatch.app.ui.Sounds.DONE)
+                TvState.Job(title, "Ready", 100, made = made)
+            } catch (e: Exception) {
+                Log.i("SafeWatch", "finalizing failed", e)
+                FilterLog.add("finalizing failed: ${e.message}")
+                // The draft is kept, so it can be finalized again.
+                if (e.message != "Stopped") TvState.rememberFailure(applicationContext, title, (e.message ?: "Something went wrong") +
+                    ". Your review is kept: open it from Your Scrubbed Movies and finalize again.")
+                TvState.Job(title, "Not made", -1, error = e.message ?: "Something went wrong")
+            }
+            ui.post {
+                making = null
+                TvState.job = result
+                TvState.changed()
+                refresh()
                 if (result.made != null) notifyDone(result)
-                val next = waiting.removeFirstOrNull()
-                TvState.queued = waiting.map { it.first.title }
-                if (next != null) prepare(next.first, next.second) else finishIfIdle()
+                nextJob()
             }
         }
     }
@@ -621,12 +689,16 @@ class TvService : Service() {
     }
 
     private fun notifyDone(job: TvState.Job) {
+        val draft = job.draft
         val note = Notification.Builder(this, channel(this))
             .setSmallIcon(R.drawable.ic_cast)
-            .setContentTitle("Clean copy ready")
-            .setContentText("${job.title}: ${job.made?.summary.orEmpty()}")
+            .setContentTitle(if (draft != null) "Ready for your review" else "Clean copy ready")
+            .setContentText(if (draft != null) "${job.title}: check what Superclean found, fix anything, then finalize"
+                else "${job.title}: ${job.made?.summary.orEmpty()}")
             .setAutoCancel(true)
-            .setContentIntent(PendingIntent.getActivity(this, 1, Intent(this, TvActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(if (draft != null) PendingIntent.getActivity(this, 2, ReviewActivity.intent(this, draft),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                else PendingIntent.getActivity(this, 1, Intent(this, TvActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .build()
         try { getSystemService(NotificationManager::class.java).notify(DONE_ID, note) } catch (e: SecurityException) { /* notifications not allowed */ }
     }
@@ -647,6 +719,7 @@ class TvService : Service() {
 
     companion object {
         private const val ACTION_PREPARE = "prepare"
+        private const val ACTION_FINISH = "finish"
         private const val ACTION_CANCEL = "cancel"
         private const val ACTION_DROP = "drop"
         private const val ACTION_PLAY = "play"
@@ -699,6 +772,10 @@ class TvService : Service() {
             Intent(ctx, TvService::class.java).setAction(ACTION_PREPARE).putExtra(EXTRA_SOURCE, sourceJson).putExtra(EXTRA_REPLACES, replaces)
 
         fun cancel(ctx: Context) = ctx.startService(Intent(ctx, TvService::class.java).setAction(ACTION_CANCEL))
+
+        /** Writes the clean copy of a reviewed Superclean. */
+        fun finish(ctx: Context, draft: Draft) = start(ctx, Intent(ctx, TvService::class.java).setAction(ACTION_FINISH)
+            .putExtra(EXTRA_FILE, draft.dir.absolutePath))
 
         /** Takes a copy that is waiting its turn off the list. */
         fun drop(ctx: Context, title: String) = ctx.startService(Intent(ctx, TvService::class.java).setAction(ACTION_DROP).putExtra(EXTRA_TITLE, title))

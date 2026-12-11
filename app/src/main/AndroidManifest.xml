@@ -90,6 +90,7 @@
         </activity>
         <activity android:name=".tv.TvActivity" />
         <activity android:name=".tv.SupercleanActivity" />
+        <activity android:name=".tv.ReviewActivity" android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
         <!-- TV Mode: edenOS on the TV as a second screen, with this screen as the remote. -->
         <activity android:name=".tv.TvModeActivity" android:screenOrientation="portrait" />

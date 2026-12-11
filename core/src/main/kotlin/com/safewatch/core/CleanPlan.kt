@@ -54,7 +54,13 @@ object CleanPlanner {
         fun ranges(action: Action) = join(active.filter { it.action == action }.map {
             it.startMs.coerceIn(0, durationMs)..it.endMs.coerceIn(0, durationMs)
         }.filter { it.last > it.first })
-        val skip = ranges(Action.SKIP)
+        return fromRanges(durationMs, ranges(Action.SKIP), ranges(Action.MUTE), ranges(Action.BLUR))
+    }
+
+    /** A plan from stretches of the original to cut, mute and blur, as the review screen leaves them. */
+    fun fromRanges(durationMs: Long, cut: List<LongRange>, mute: List<LongRange>, blur: List<LongRange>): CleanPlan {
+        fun tidy(list: List<LongRange>) = join(list.map { it.first.coerceIn(0, durationMs)..it.last.coerceIn(0, durationMs) }.filter { it.last > it.first })
+        val skip = tidy(cut)
         val keep = ArrayList<LongRange>()
         var at = 0L
         for (s in skip) {
@@ -62,7 +68,7 @@ object CleanPlanner {
             at = maxOf(at, s.last)
         }
         if (durationMs - at >= SHORTEST_PIECE_MS || keep.isEmpty()) keep += at..durationMs
-        return CleanPlan(durationMs, keep, without(ranges(Action.MUTE), skip), without(ranges(Action.BLUR), skip))
+        return CleanPlan(durationMs, keep, without(tidy(mute), skip), without(tidy(blur), skip))
     }
 
     /** Joins overlapping or touching ranges. */

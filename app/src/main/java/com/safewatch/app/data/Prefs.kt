@@ -180,6 +180,11 @@ object Prefs {
 
     fun setSupercleanCut(ctx: Context, cut: Boolean) = prefs(ctx).edit().putBoolean("supercleanCut", cut).apply()
 
+    /** Whether a Superclean waits for the viewer to review and finalize before the copy is written (the usual). */
+    fun supercleanReview(ctx: Context): Boolean = prefs(ctx).getBoolean("reviewBeforeFinishing", true)
+
+    fun setSupercleanReview(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("reviewBeforeFinishing", on).apply()
+
     private fun narrowSuperclean(ctx: Context) {
         val p = prefs(ctx)
         if (p.getInt("supercleanVersion", 0) >= 2) return

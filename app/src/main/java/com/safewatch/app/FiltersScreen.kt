@@ -572,6 +572,11 @@ class FiltersScreen(private val activity: MainActivity) {
         })
         column.addView(Ui.caption(ctx, "The usual: cursing, real nudity, sex, and severe gore only while it happens. Before " +
             "each Superclean, the movie's IMDb Parents Guide is listed so you can pick exactly which moments go."))
+        column.addView(Ui.card(ctx).apply {
+            addView(Ui.switchRow(ctx, "Review before the copy is made", Prefs.supercleanReview(ctx)) { Prefs.setSupercleanReview(ctx, it) })
+        })
+        column.addView(Ui.caption(ctx, "When Claude is done, you go through what it found, jump to each scene, fix any blur or cut " +
+            "that misses, add your own, and then finalize."))
 
         column.addView(Ui.sectionHeader(ctx, "Keep scrubbed movies"))
         column.addView(Ui.card(ctx).apply {

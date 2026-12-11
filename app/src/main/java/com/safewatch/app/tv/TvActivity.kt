@@ -104,7 +104,7 @@ class TvActivity : AppCompatActivity() {
         override fun run() {
             val job = TvState.job
             val live = liveJob
-            if (job != null && live != null && job.error == null && job.made == null) live.tick(job)
+            if (job != null && live != null && job.error == null && !job.finished) live.tick(job)
             body.postDelayed(this, 1000)
         }
     }
@@ -113,7 +113,7 @@ class TvActivity : AppCompatActivity() {
     private fun update() {
         val job = TvState.job
         val live = liveJob
-        if (job != null && live != null && job.error == null && job.made == null && job.title == live.title && live.step.isAttachedToWindow) live.fill(job)
+        if (job != null && live != null && job.error == null && !job.finished && job.title == live.title && live.step.isAttachedToWindow) live.fill(job)
         else show()
     }
 
@@ -143,7 +143,7 @@ class TvActivity : AppCompatActivity() {
         }
 
         val job = TvState.job
-        if (job != null && job.made == null) {
+        if (job != null && !job.finished) {
             body.addView(Ui.sectionHeader(this, if (job.error == null) "Making a clean copy" else "Clean copy"))
             body.addView(Ui.card(this).apply {
                 addView(Ui.row(this@TvActivity, job.title, chevron = false))
@@ -186,6 +186,17 @@ class TvActivity : AppCompatActivity() {
                 }
             })
             if (job.error == null) body.addView(Ui.caption(this, "Keeps going with the screen off. If it stops part way, a notice tells you and lets you start it again."))
+        }
+
+        val drafts = Draft.all(this)
+        if (drafts.isNotEmpty()) {
+            body.addView(Ui.sectionHeader(this, "Ready for your review"))
+            body.addView(Ui.card(this).apply {
+                drafts.forEachIndexed { i, d ->
+                    if (i > 0) addView(Ui.divider(this@TvActivity))
+                    addView(Ui.row(this@TvActivity, d.title, "Check, fix, then finalize") { startActivity(ReviewActivity.intent(this@TvActivity, d)) })
+                }
+            })
         }
 
         val copies = CleanCopy.all(this)

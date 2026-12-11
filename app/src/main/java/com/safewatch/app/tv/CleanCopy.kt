@@ -121,6 +121,11 @@ data class CleanSource(
     }
 }
 
+/** What making a copy came to: the finished copy, or (for a Superclean to be reviewed first) a [Draft]. */
+data class Made(val copy: CleanCopyFile? = null, val draft: Draft? = null) {
+    val summary: String get() = copy?.summary ?: "ready for your review"
+}
+
 /** A finished clean copy, kept in the app's own storage. [source] is what it was made from, to make it again. */
 data class CleanCopyFile(val file: File, val title: String, val summary: String, val madeAt: Long, val durationMs: Long, val source: CleanSource? = null) {
     val sizeText: String get() {
@@ -256,8 +261,12 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         else -> "Partial nudity or underwear"
     }
 
-    /** Runs every step. Call off the main thread. Returns the copy, or throws with a reason a person can read. */
-    fun make(source: CleanSource): CleanCopyFile {
+    /**
+     * Runs every step. Call off the main thread. Returns the copy, or throws with a reason a person can read. A
+     * Superclean stops short of writing the copy when the viewer reviews first: it returns a [Draft] instead, and
+     * [finish] writes the copy once the viewer is happy with it. [replaces] is a copy the new one takes the place of.
+     */
+    fun make(source: CleanSource, replaces: String? = null): Made {
         val work = File(context.cacheDir, "clean-work").apply { mkdirs() }
         Downloader.clearOld(context)
         work.listFiles()?.forEach { it.delete() }
@@ -354,6 +363,34 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         check()
 
         val plan = CleanPlanner.plan(durationMs, tags, settings)
+        if (superclean && Prefs.supercleanReview(context)) {
+            // The viewer checks everything, moves what is not quite right and adds what was missed, then finalizes.
+            val edits = com.safewatch.core.Review.edits(plan, removals)
+            val draft = Draft.create(context, input, source, durationMs, notes, edits, replaces)
+            com.safewatch.app.data.FilterLog.add("copy: ready for review, ${edits.size} things to check")
+            work.listFiles()?.forEach { it.delete() }
+            return Made(draft = draft)
+        }
+        val made = write(input, plan, com.safewatch.core.RemovalList.build(plan, removals), notes, source)
+        work.listFiles()?.forEach { it.delete() }
+        return Made(copy = made)
+    }
+
+    /** Writes the clean copy of a reviewed Superclean, as the viewer left it, and throws the draft away. */
+    fun finish(draft: Draft): CleanCopyFile {
+        val source = draft.source ?: CleanSource(draft.title, "", draft.video.absolutePath)
+        val edits = draft.edits()
+        val plan = com.safewatch.core.Review.plan(draft.durationMs, edits)
+        com.safewatch.app.data.FilterLog.add("copy: finalizing ${draft.title}: ${plan.summary()}")
+        share(0, 100)
+        val made = write(draft.video, plan, com.safewatch.core.Review.removed(plan, edits), draft.notes + "reviewed by you", source)
+        draft.replaces?.let { delete(File(it)) }
+        draft.delete()
+        return made
+    }
+
+    /** Writes the copy as [plan] says, with its cover, its list of what was taken out, and what it was made from. */
+    private fun write(input: File, plan: CleanPlan, removed: List<com.safewatch.core.RemovedItem>, notes: List<String>, source: CleanSource): CleanCopyFile {
         val id = System.currentTimeMillis().toString()
         val output = File(folder(context), "$id.mp4")
         transform(input, output, plan)
@@ -364,15 +401,14 @@ class CleanCopy(private val context: Context, private val tell: (step: String, p
         com.safewatch.app.data.FilterLog.add("copy: cover picture " + if (cover.exists()) "made (${cover.length() / 1024} KB)" else "not made")
         val summary = (listOf(plan.summary()) + notes).joinToString("; ")
         try {
-            File(folder(context), "$id.removed.json").writeText(com.safewatch.core.RemovalList.toJson(com.safewatch.core.RemovalList.build(plan, removals)))
+            File(folder(context), "$id.removed.json").writeText(com.safewatch.core.RemovalList.toJson(removed))
         } catch (e: Exception) {
             com.safewatch.app.data.FilterLog.add("copy: the list of what was taken out could not be saved: ${e.message}")
         }
         File(folder(context), "$id.json").writeText(JSONObject()
             .put("title", source.title).put("summary", summary).put("madeAt", System.currentTimeMillis())
             .put("durationMs", plan.keep.sumOf { it.last - it.first }).put("key", source.key).put("source", source.toJson()).toString())
-        work.listFiles()?.forEach { it.delete() }
-        return CleanCopyFile(output, source.title, summary, System.currentTimeMillis(), durationMs)
+        return CleanCopyFile(output, source.title, summary, System.currentTimeMillis(), plan.durationMs)
     }
 
     private fun check() {

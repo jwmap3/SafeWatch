@@ -291,7 +291,7 @@ class SupercleanActivity : AppCompatActivity() {
     private fun item(section: Superclean.GuideSection, text: String) = "${section.name}: $text"
 
     private fun start() {
-        val busy = TvState.job?.let { it.made == null && it.error == null } == true
+        val busy = TvState.job?.let { !it.finished && it.error == null } == true
         if (busy) {
             AlertDialog.Builder(this).setTitle("A copy is being made")
                 .setMessage("One clean copy is made at a time. Wait for ${TvState.job?.title ?: "it"} to finish, then start this one.")

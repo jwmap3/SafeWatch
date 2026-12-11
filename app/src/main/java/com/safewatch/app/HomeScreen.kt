@@ -40,13 +40,13 @@ class HomeScreen(private val activity: MainActivity) {
     private fun shelfKey(): String {
         val tv = com.safewatch.app.tv.TvState
         val job = tv.job
-        return listOf(job?.title, job?.made != null, job?.error, tv.queued.joinToString("|"), tv.lastFailure(activity)?.first).joinToString("·")
+        return listOf(job?.title, job?.finished == true, job?.error, tv.queued.joinToString("|"), tv.lastFailure(activity)?.first).joinToString("·")
     }
 
     private fun updateScrubbed() {
         val job = com.safewatch.app.tv.TvState.job
         val tile = makingTile
-        if (job != null && tile != null && job.made == null && job.error == null && job.title == tile.title && shelfKey() == shelfKey) {
+        if (job != null && tile != null && !job.finished && job.error == null && job.title == tile.title && shelfKey() == shelfKey) {
             tile.badge.text = if (job.percent >= 0) "${job.percent}%" else "Starting"
             tile.under?.text = makingLine(job)
             tile.bar?.let { it.isIndeterminate = job.percent < 0; if (job.percent >= 0) it.progress = job.percent }
@@ -107,7 +107,7 @@ class HomeScreen(private val activity: MainActivity) {
         shelfKey = shelfKey()
         val tv = com.safewatch.app.tv.TvState
         val job = tv.job
-        val making = job?.takeIf { it.made == null && it.error == null }
+        val making = job?.takeIf { !it.finished && it.error == null }
         val failed = job?.takeIf { it.error != null }?.let { it.title to it.error.orEmpty() } ?: tv.lastFailure(ctx)
         val ready = com.safewatch.app.tv.CleanCopy.all(ctx).take(12)
         scrubbed.addView(Ui.shelfTitle(ctx, "Your Scrubbed Movies"))
@@ -172,6 +172,11 @@ class HomeScreen(private val activity: MainActivity) {
                 android.app.AlertDialog.Builder(ctx).setTitle(failed.first).setMessage(failed.second)
                     .setPositiveButton("Dismiss") { _, _ -> if (tv.job?.error != null) tv.job = null; tv.clearFailure(ctx); showScrubbed() }
                     .setNegativeButton("Close", null).show()
+            }
+        }
+        for (draft in com.safewatch.app.tv.Draft.all(ctx)) {
+            tile(draft.title, "Review", android.graphics.Color.rgb(232, 154, 44), "Check, fix, then finalize") {
+                ctx.startActivity(com.safewatch.app.tv.ReviewActivity.intent(ctx, draft))
             }
         }
         for (copy in ready) {

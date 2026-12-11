@@ -903,6 +903,41 @@ class SupercleanTest {
         assertEquals(Superclean.CHOICES.size, Superclean.CHOICES.map { it.id }.toSet().size)
     }
 
+    @Test fun reviewTurnsWhatWasFoundIntoEditsAndBack() {
+        val plan = CleanPlan(60_000, keep = listOf(0L..20_000L, 30_000L..60_000L), mute = listOf(1_000L..2_000L), blur = listOf(40_000L..41_500L))
+        val found = listOf(
+            Removal(1_000, 2_000, Removal.Kind.WORD, "darn", "oh darn it", "captions"),
+            Removal(21_000, 22_000, Removal.Kind.SCENE, "Severe gore, as it happens", "a shot", "Claude"),
+            Removal(23_000, 24_000, Removal.Kind.SCENE, "From the Parents Guide", "the fall", "Claude"),
+            Removal(40_000, 41_500, Removal.Kind.SCENE, "Nudity", "", "the nudity detector"))
+        val edits = Review.edits(plan, found)
+        assertEquals(listOf(Edit.Act.MUTE, Edit.Act.CUT, Edit.Act.BLUR), edits.map { it.action })
+        assertEquals("darn", edits[0].what)
+        assertEquals("Severe gore, as it happens and From the Parents Guide", edits[1].what)
+        assertEquals("a shot; the fall", edits[1].detail)
+        assertEquals(20_000L to 30_000L, edits[1].startMs to edits[1].endMs)
+        // Left as they are, the edits give back the same plan.
+        assertEquals(plan, Review.plan(60_000, edits))
+        // The viewer widens the blur, turns the cut into a blur, and adds a cut of their own.
+        val blur = Review.moveEnd(Review.moveStart(edits[2], 39_000), 43_000, 60_000)
+        val wasCut = edits[1].copy(action = Edit.Act.BLUR)
+        val mine = Review.added(edits, 50_000, 60_000, Edit.Act.CUT)
+        assertEquals("Added by you", mine.what)
+        assertTrue(mine.checked)
+        val after = Review.plan(60_000, listOf(edits[0], wasCut, blur, mine))
+        assertEquals(listOf(0L..50_000L, 53_000L..60_000L), after.keep)
+        assertEquals(listOf(20_000L..30_000L, 39_000L..43_000L), after.blur)
+        // Edges are kept inside the film and apart.
+        assertEquals(41_300L, Review.moveStart(edits[2], 99_000).startMs)
+        assertEquals(60_000L, Review.moveEnd(edits[2], 99_000, 60_000).endMs)
+        assertEquals(58_500L to 60_000L, Review.shift(edits[2], 30_000, 60_000).let { it.startMs to it.endMs })
+        // Saved and read back.
+        assertEquals(listOf(edits[0], wasCut, blur, mine), Review.fromJson(Review.toJson(listOf(edits[0], wasCut, blur, mine))))
+        val removed = Review.removed(after, listOf(edits[0], wasCut, blur, mine))
+        assertEquals(listOf("darn" to RemovedItem.Done.MUTED, "Severe gore, as it happens and From the Parents Guide" to RemovedItem.Done.BLURRED,
+            "Nudity" to RemovedItem.Done.BLURRED, "Added by you" to RemovedItem.Done.CUT), removed.map { it.what to it.done })
+    }
+
     @Test fun theUsualIsOnlyTheWorstAndBlurred() {
         assertEquals(setOf("profanity", "blasphemy", "slurs", "sex", "nudity", "gore"), Superclean.DEFAULT)
         assertFalse(Superclean.Wishes(Superclean.DEFAULT).cut)
